@@ -1,15 +1,21 @@
-# Receivables Resolution Desk — working application foundation
+# Receivables Resolution Desk — early-access application
 
-## Included
-- Public registration and sign-in with per-workspace data separation.
-- PostgreSQL-backed users, workspaces, invoices and activity history.
-- Password hashing with scrypt; signed, HTTP-only session cookie; same-site cookie; CSRF double-submit check; baseline security headers.
-- Invoice create/update, search, CSV import and activity log.
-- Rule-based blocker suggestions from invoice notes.
-- Tenant scoping on invoice and activity queries.
+## Working features
+- Private workspaces with sign-up/sign-in and tenant-scoped invoice, payment, task and activity data.
+- Password hashing (scrypt), signed HTTP-only session cookie, CSRF double-submit protection, security headers, login throttling and workspace write-role checks.
+- Invoice register: create, update, search, CSV import/export and rule-based blocker suggestions.
+- Invoice intake assistant: local browser-side PDF text extraction and OCR for supported scans/images; detected fields are suggestions and must be reviewed.
+- Buyer portfolio: customer-wise invoiced, received and outstanding totals.
+- Payment register: allocate partial or full receipts to an invoice; prevent over-allocation.
+- Reconciliation: invoice value, receipts allocated and remaining balance.
+- Resolution tasks: owner, priority, due date, linked invoice and completion status.
+- Activity history and portfolio summary endpoint.
+- Automated CI checks for Python syntax, browser JavaScript syntax and core API workflows.
 
 ## Deployment
-Set DATABASE_URL and SECRET_KEY on the host. Build: pip install -r receivables-app/requirements.txt. Start: cd receivables-app && uvicorn main:app --host 0.0.0.0 --port $PORT.
+Set DATABASE_URL and a long random SECRET_KEY on the host. Build: pip install -r receivables-app/requirements.txt. Start: cd receivables-app && uvicorn main:app --host 0.0.0.0 --port $PORT.
 
-## Security and product boundaries
-This is an early-access foundation, not a completed enterprise production system. No document upload is enabled (malware scanning is not yet integrated); no AI model provider is connected (blocker suggestions are deterministic rules); no outbound email/WhatsApp, accounting integrations, MFA, invitation/role management, automated backups/restore verification, independent penetration test, or formal legal/privacy package is included. Do not use highly sensitive client documents until those controls and contractual terms are completed. CSV import is limited to 1 MB. HTTPS is expected at the host. Set a long random SECRET_KEY and a restricted DATABASE_URL.
+## File and security boundaries
+Invoice files selected in the browser are read locally for extraction; originals are not uploaded or retained. Server-side document storage, quarantine, ClamAV malware scanning and safe document download are not enabled. Do not upload sensitive source files through any alternate route or treat OCR output as verified accounting data.
+
+This is not yet a fully audited production finance platform. No MFA, email verification/password reset, invitation delivery, granular team administration, outbound email/WhatsApp, accounting/bank integrations, automatic scheduled database backups (the current Neon project does not permit backup schedule creation), restore drill, independent penetration test, or formal legal/privacy contract package is included. One manual Neon snapshot was created before the latest schema expansion. CSV import is limited to 1 MB. The current login throttle is in-memory and resets when the service restarts. Use a restricted DATABASE_URL, unique secrets, written customer authorization and minimum necessary data. Do not promise debt recovery or use this system as a replacement for accounting, legal or compliance advice.
