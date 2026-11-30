@@ -149,15 +149,15 @@ def me(u:User=Depends(current_user),db:Session=Depends(db_session)):
     return {"name":u.full_name,"email":u.email,"workspace":w.name if w else "Workspace","role":u.role}
 @app.get("/api/dashboard")
 def dashboard(u:User=Depends(current_user),db:Session=Depends(db_session)):
-    q=select(Invoice).where(Invoice.workspace_id==u.workspace_id)
-    items=list(db.scalars(q.order_by(Invoice.due_date.asc()).limit(200)))
-    total=sum((i.amount for i in items),Decimal("0"))
-    overdue=[i for i in items if i.due_date<date.today() and i.status.lower() not in {"paid","closed"}]
-    overdue_total=sum((i.amount for i in overdue),Decimal("0"))
-    blockers={}
-    for i in items:
-        if i.blocker and i.blocker!="Unclassified": blockers[i.blocker]=blockers.get(i.blocker,0)+1
-    return {"count":len(items),"total":float(total),"overdue_count":len(overdue),"overdue_total":float(overdue_total),"blocker_count":sum(blockers.values()),"blockers":sorted([{"name":k,"count":v} for k,v in blockers.items()],key=lambda x:-x["count"]),"invoices":[invoice_json(i) for i in items[:12]]}
+    base=Invoice.workspace_id==u.workspace_id
+    today=date.today()
+    count,total=db.execute(select(func.count(Invoice.id),func.coalesce(func.sum(Invoice.amount),0)).where(base)).one()
+    overdue_count,overdue_total=db.execute(select(func.count(Invoice.id),func.coalesce(func.sum(Invoice.amount),0)).where(base,Invoice.due_date<today,func.lower(Invoice.status).notin_(["paid","closed"]))).one()
+    blocker_rows=db.execute(select(Invoice.blocker,func.count(Invoice.id)).where(base,Invoice.blocker!="Unclassified").group_by(Invoice.blocker)).all()
+    blockers=[{"name":name,"count":amount} for name,amount in blocker_rows]
+    blockers.sort(key=lambda x:-x["count"])
+    items=list(db.scalars(select(Invoice).where(base).order_by(Invoice.due_date.asc()).limit(12)))
+    return {"count":count,"total":float(total),"overdue_count":overdue_count,"overdue_total":float(overdue_total),"blocker_count":sum(x["count"] for x in blockers),"blockers":blockers,"invoices":[invoice_json(i) for i in items]}
 @app.get("/api/invoices")
 def list_invoices(q:str="",status:str="",u:User=Depends(current_user),db:Session=Depends(db_session)):
     stmt=select(Invoice).where(Invoice.workspace_id==u.workspace_id)
@@ -186,7 +186,7 @@ def update_invoice(invoice_id:int,p:dict,u:User=Depends(current_user),db:Session
     log(db,u,i,"invoice_updated","Updated: "+", ".join(k for k in p if k in {"blocker","status","notes","owner"})); db.commit(); return invoice_json(i)
 @app.post("/api/invoices/import")
 def import_csv(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
-    raw=str(p.get("csv",""))
+    raw=str(p.get("csv","")).lstrip("\\ufeff")
     if len(raw)>1_000_000: raise HTTPException(413,"CSV must be smaller than 1 MB.")
     try: reader=csv.DictReader(io.StringIO(raw)); headers={h.strip().lower() for h in (reader.fieldnames or [])}
     except Exception: raise HTTPException(400,"Could not read CSV.")
