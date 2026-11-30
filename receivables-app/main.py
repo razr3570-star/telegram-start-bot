@@ -55,6 +55,33 @@ class Activity(Base):
     event:Mapped[str]=mapped_column(String(80))
     detail:Mapped[str]=mapped_column(Text,default="")
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
+
+class Payment(Base):
+    __tablename__="payments"
+    id:Mapped[int]=mapped_column(Integer,primary_key=True)
+    workspace_id:Mapped[int]=mapped_column(ForeignKey("workspaces.id"),index=True)
+    invoice_id:Mapped[int]=mapped_column(ForeignKey("invoices.id"),index=True)
+    amount:Mapped[Decimal]=mapped_column(Numeric(14,2))
+    paid_on:Mapped[date]=mapped_column(Date)
+    reference:Mapped[str]=mapped_column(String(160),default="")
+    method:Mapped[str]=mapped_column(String(40),default="Bank transfer")
+    notes:Mapped[str]=mapped_column(Text,default="")
+    created_by:Mapped[int]=mapped_column(ForeignKey("users.id"))
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
+class Task(Base):
+    __tablename__="tasks"
+    id:Mapped[int]=mapped_column(Integer,primary_key=True)
+    workspace_id:Mapped[int]=mapped_column(ForeignKey("workspaces.id"),index=True)
+    invoice_id:Mapped[Optional[int]]=mapped_column(ForeignKey("invoices.id"),nullable=True,index=True)
+    title:Mapped[str]=mapped_column(String(180))
+    detail:Mapped[str]=mapped_column(Text,default="")
+    owner:Mapped[str]=mapped_column(String(120),default="")
+    due_date:Mapped[date]=mapped_column(Date,index=True)
+    status:Mapped[str]=mapped_column(String(20),default="Open")
+    priority:Mapped[str]=mapped_column(String(20),default="Normal")
+    created_by:Mapped[int]=mapped_column(ForeignKey("users.id"))
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
+
 Base.metadata.create_all(engine)
 app=FastAPI(title="Receivables Resolution Desk",docs_url=None,redoc_url=None)
 app.add_middleware(SessionMiddleware,secret_key=SECRET_KEY,session_cookie="rrd_session",max_age=60*60*12,same_site="lax",https_only=True)
@@ -222,3 +249,75 @@ def add_activity(invoice_id:int,p:dict,u:User=Depends(current_user),db:Session=D
 def activity(u:User=Depends(current_user),db:Session=Depends(db_session)):
     rows=db.scalars(select(Activity).where(Activity.workspace_id==u.workspace_id).order_by(Activity.created_at.desc()).limit(100))
     return {"activity":[{"event":a.event,"detail":a.detail,"created_at":a.created_at.isoformat(),"invoice_id":a.invoice_id} for a in rows]}
+
+
+def require_write(u:User):
+    if u.role not in {"owner","admin","member"}: raise HTTPException(403,"Your workspace role is read-only.")
+@app.get("/api/payments")
+def list_payments(u:User=Depends(current_user),db:Session=Depends(db_session)):
+    rows=db.scalars(select(Payment).where(Payment.workspace_id==u.workspace_id).order_by(Payment.paid_on.desc(),Payment.id.desc()).limit(500))
+    return {"payments":[{"id":p.id,"invoice_id":p.invoice_id,"invoice_number":db.get(Invoice,p.invoice_id).invoice_number if db.get(Invoice,p.invoice_id) else "","buyer_name":db.get(Invoice,p.invoice_id).buyer_name if db.get(Invoice,p.invoice_id) else "","amount":float(p.amount),"paid_on":p.paid_on.isoformat(),"reference":p.reference,"method":p.method,"notes":p.notes} for p in rows]}
+@app.post("/api/payments")
+def create_payment(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
+    try:
+        invoice_id=int(p.get("invoice_id")); amount=Decimal(str(p.get("amount","0"))); paid_on=date.fromisoformat(str(p.get("paid_on","")))
+    except (ValueError,InvalidOperation,TypeError): raise HTTPException(400,"Choose an invoice, valid amount and payment date.")
+    i=db.scalar(select(Invoice).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id))
+    if not i: raise HTTPException(404,"Invoice not found.")
+    if amount<=0 or amount>Decimal("999999999999"): raise HTTPException(400,"Payment must be a positive amount.")
+    already=db.scalar(select(func.coalesce(func.sum(Payment.amount),0)).where(Payment.invoice_id==i.id,Payment.workspace_id==u.workspace_id)) or Decimal("0")
+    if already+amount>i.amount: raise HTTPException(400,"This payment exceeds the remaining invoice balance.")
+    payment=Payment(workspace_id=u.workspace_id,invoice_id=i.id,amount=amount,paid_on=paid_on,reference=str(p.get("reference",""))[:160],method=str(p.get("method","Bank transfer"))[:40],notes=str(p.get("notes",""))[:1000],created_by=u.id)
+    db.add(payment); db.flush()
+    new_paid=already+amount
+    if new_paid>=i.amount: i.status="Paid"
+    elif new_paid>0: i.status="Partially paid"
+    log(db,u,i,"payment_recorded",f"Payment {amount} recorded · {paid_on.isoformat()} · balance {i.amount-new_paid}")
+    db.commit()
+    return {"ok":True,"payment_id":payment.id,"paid":float(new_paid),"balance":float(i.amount-new_paid),"status":i.status}
+@app.get("/api/reconciliation")
+def reconciliation(u:User=Depends(current_user),db:Session=Depends(db_session)):
+    invoices=list(db.scalars(select(Invoice).where(Invoice.workspace_id==u.workspace_id).order_by(Invoice.due_date.asc()).limit(1000)))
+    result=[]
+    for i in invoices:
+        paid=db.scalar(select(func.coalesce(func.sum(Payment.amount),0)).where(Payment.invoice_id==i.id,Payment.workspace_id==u.workspace_id)) or Decimal("0")
+        balance=max(Decimal("0"),i.amount-paid)
+        result.append({"invoice_id":i.id,"invoice_number":i.invoice_number,"buyer_name":i.buyer_name,"invoice_amount":float(i.amount),"paid":float(paid),"balance":float(balance),"status":i.status,"due_date":i.due_date.isoformat()})
+    return {"items":result,"invoice_total":sum(x["invoice_amount"] for x in result),"paid_total":sum(x["paid"] for x in result),"balance_total":sum(x["balance"] for x in result)}
+@app.get("/api/tasks")
+def list_tasks(u:User=Depends(current_user),db:Session=Depends(db_session)):
+    rows=db.scalars(select(Task).where(Task.workspace_id==u.workspace_id).order_by(Task.status.asc(),Task.due_date.asc()).limit(500))
+    return {"tasks":[{"id":t.id,"invoice_id":t.invoice_id,"title":t.title,"detail":t.detail,"owner":t.owner,"due_date":t.due_date.isoformat(),"status":t.status,"priority":t.priority,"invoice_number":db.get(Invoice,t.invoice_id).invoice_number if t.invoice_id and db.get(Invoice,t.invoice_id) else ""} for t in rows]}
+@app.post("/api/tasks")
+def create_task(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
+    title=str(p.get("title","")).strip()[:180]
+    try: due=date.fromisoformat(str(p.get("due_date","")))
+    except ValueError: raise HTTPException(400,"Choose a valid task due date.")
+    invoice_id=int(p["invoice_id"]) if p.get("invoice_id") else None
+    if invoice_id and not db.scalar(select(Invoice.id).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id)): raise HTTPException(404,"Invoice not found.")
+    if len(title)<3: raise HTTPException(400,"Task title must contain at least 3 characters.")
+    priority=str(p.get("priority","Normal"))
+    if priority not in {"Low","Normal","High","Urgent"}: raise HTTPException(400,"Choose a valid priority.")
+    t=Task(workspace_id=u.workspace_id,invoice_id=invoice_id,title=title,detail=str(p.get("detail",""))[:1500],owner=str(p.get("owner",""))[:120],due_date=due,status="Open",priority=priority,created_by=u.id)
+    db.add(t); db.flush(); log(db,u,db.get(Invoice,invoice_id) if invoice_id else None,"task_created",title); db.commit()
+    return {"id":t.id,"title":t.title}
+@app.patch("/api/tasks/{task_id}")
+def update_task(task_id:int,p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
+    t=db.scalar(select(Task).where(Task.id==task_id,Task.workspace_id==u.workspace_id))
+    if not t: raise HTTPException(404,"Task not found.")
+    if "status" in p:
+        if p["status"] not in {"Open","In progress","Done","Cancelled"}: raise HTTPException(400,"Choose a valid task status.")
+        t.status=p["status"]
+    if "owner" in p: t.owner=str(p["owner"])[:120]
+    log(db,u,db.get(Invoice,t.invoice_id) if t.invoice_id else None,"task_updated",f"{t.title}: {t.status}"); db.commit()
+    return {"ok":True}
+@app.get("/api/reports/summary")
+def report_summary(u:User=Depends(current_user),db:Session=Depends(db_session)):
+    recon=reconciliation(u,db)
+    today=date.today()
+    open_items=[x for x in recon["items"] if x["balance"]>0]
+    overdue=[x for x in open_items if date.fromisoformat(x["due_date"])<today]
+    return {"generated_at":datetime.now(timezone.utc).isoformat(),"invoice_count":len(recon["items"]),"gross_invoiced":recon["invoice_total"],"cash_received":recon["paid_total"],"outstanding":recon["balance_total"],"overdue_count":len(overdue),"overdue_value":sum(x["balance"] for x in overdue),"collection_rate":round(recon["paid_total"]/recon["invoice_total"]*100,2) if recon["invoice_total"] else 0}
