@@ -72,8 +72,6 @@ async def security_and_csrf(request:Request,call_next):
     response.headers["X-Frame-Options"]="DENY"
     response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
     response.headers["Cache-Control"]="no-store"
-    if not request.cookies.get("rrd_csrf"):
-        response.set_cookie("rrd_csrf",secrets.token_urlsafe(32),secure=True,httponly=False,samesite="lax",max_age=3600)
     return response
 def db_session():
     db=SessionLocal()
