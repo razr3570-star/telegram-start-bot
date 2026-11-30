@@ -186,7 +186,7 @@ def update_invoice(invoice_id:int,p:dict,u:User=Depends(current_user),db:Session
     log(db,u,i,"invoice_updated","Updated: "+", ".join(k for k in p if k in {"blocker","status","notes","owner"})); db.commit(); return invoice_json(i)
 @app.post("/api/invoices/import")
 def import_csv(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
-    raw=str(p.get("csv","")).lstrip("\\ufeff")
+    raw=str(p.get("csv","")).lstrip("\ufeff")
     if len(raw)>1_000_000: raise HTTPException(413,"CSV must be smaller than 1 MB.")
     try: reader=csv.DictReader(io.StringIO(raw)); headers={h.strip().lower() for h in (reader.fieldnames or [])}
     except Exception: raise HTTPException(400,"Could not read CSV.")
