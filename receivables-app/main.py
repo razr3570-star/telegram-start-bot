@@ -189,8 +189,10 @@ def dashboard(u:User=Depends(current_user),db:Session=Depends(db_session)):
     base=Invoice.workspace_id==u.workspace_id
     today=date.today()
     open_filter=func.lower(Invoice.status).notin_(["paid","closed"])
-    count,total=db.execute(select(func.count(Invoice.id),func.coalesce(func.sum(Invoice.amount),0)).where(base,open_filter)).one()
-    overdue_count,overdue_total=db.execute(select(func.count(Invoice.id),func.coalesce(func.sum(Invoice.amount),0)).where(base,Invoice.due_date<today,open_filter)).one()
+    paid_sub=select(Payment.invoice_id.label("invoice_id"),func.sum(Payment.amount).label("paid")).where(Payment.workspace_id==u.workspace_id).group_by(Payment.invoice_id).subquery()
+    balance_expr=Invoice.amount-func.coalesce(paid_sub.c.paid,0)
+    count,total=db.execute(select(func.count(Invoice.id),func.coalesce(func.sum(balance_expr),0)).select_from(Invoice).outerjoin(paid_sub,paid_sub.c.invoice_id==Invoice.id).where(base,open_filter)).one()
+    overdue_count,overdue_total=db.execute(select(func.count(Invoice.id),func.coalesce(func.sum(balance_expr),0)).select_from(Invoice).outerjoin(paid_sub,paid_sub.c.invoice_id==Invoice.id).where(base,Invoice.due_date<today,open_filter)).one()
     blocker_rows=db.execute(select(Invoice.blocker,func.count(Invoice.id)).where(base,open_filter,Invoice.blocker.notin_(["Unclassified","No blocker logged"])).group_by(Invoice.blocker)).all()
     blockers=[{"name":name,"count":amount} for name,amount in blocker_rows]
     blockers.sort(key=lambda x:-x["count"])
