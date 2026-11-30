@@ -29,4 +29,5 @@ jobs:
         env:
           DATABASE_URL: sqlite:////tmp/receivables-test-ci.db
           SECRET_KEY: test-only-secret-key-that-is-long-enough
+          PYTHONPATH: .
         run: pytest -q
