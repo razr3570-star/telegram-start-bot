@@ -50,7 +50,7 @@ class Activity(Base):
     __tablename__="activities"
     id:Mapped[int]=mapped_column(Integer,primary_key=True)
     workspace_id:Mapped[int]=mapped_column(ForeignKey("workspaces.id"),index=True)
-    invoice_id:Mapped[Optional[int]]=mapped_column(ForeignKey("invoices.id"),nullable=True)
+    invoice_id:Mapped[int]=mapped_column(ForeignKey("invoices.id"),nullable=True)
     user_id:Mapped[int]=mapped_column(ForeignKey("users.id"))
     event:Mapped[str]=mapped_column(String(80))
     detail:Mapped[str]=mapped_column(Text,default="")
