@@ -191,14 +191,15 @@ def import_csv(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session
     try: reader=csv.DictReader(io.StringIO(raw)); headers={h.strip().lower() for h in (reader.fieldnames or [])}
     except Exception: raise HTTPException(400,"Could not read CSV.")
     if not {"invoice_number","buyer_name","amount","due_date"}.issubset(headers): raise HTTPException(400,"Required columns: invoice_number, buyer_name, amount, due_date. Optional: blocker, status, notes, owner.")
-    added=0; skipped=0
+    added=0; skipped=0; seen=set()
     for row in reader:
         try:
             r={str(k).strip().lower():v for k,v in row.items() if k}
             no=str(r.get("invoice_number","")).strip()[:80]; buyer=str(r.get("buyer_name","")).strip()[:180]; amount=Decimal(str(r.get("amount",""))); due=date.fromisoformat(str(r.get("due_date","")).strip())
             if not no or not buyer or amount<=0: raise ValueError()
             exists=db.scalar(select(Invoice.id).where(Invoice.workspace_id==u.workspace_id,Invoice.invoice_number==no))
-            if exists: skipped+=1; continue
+            if exists or no in seen: skipped+=1; continue
+            seen.add(no)
             notes=str(r.get("notes",""))[:3000]
             blocker=str(r.get("blocker","")).strip()[:80] or suggest_blocker(notes)
             db.add(Invoice(workspace_id=u.workspace_id,invoice_number=no,buyer_name=buyer,amount=amount,due_date=due,blocker=blocker,status=str(r.get("status","Open"))[:40],notes=notes,owner=str(r.get("owner",""))[:120])); added+=1
