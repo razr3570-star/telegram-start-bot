@@ -97,6 +97,7 @@ async def security_and_csrf(request:Request,call_next):
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
     response.headers["X-Frame-Options"]="DENY"
+    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; worker-src 'self' blob:; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
     response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
     response.headers["Cache-Control"]="no-store"
     return response
@@ -159,11 +160,20 @@ def register(payload:dict,request:Request,db:Session=Depends(db_session)):
     db.add(u); db.flush(); log(db,u,None,"workspace_created","New workspace created")
     db.commit(); request.session.clear(); request.session["uid"]=u.id
     return {"ok":True,"user":{"name":u.full_name,"email":u.email,"workspace":w.name}}
+login_attempts={}
 @app.post("/api/login")
 def login(payload:dict,request:Request,db:Session=Depends(db_session)):
     email=str(payload.get("email","")).strip().lower(); password=str(payload.get("password",""))
+    ip=request.client.host if request.client else "unknown"
+    key=ip+":"+email
+    now=datetime.now(timezone.utc)
+    recent=[t for t in login_attempts.get(key,[]) if (now-t).total_seconds()<900]
+    if len(recent)>=10: raise HTTPException(429,"Too many sign-in attempts. Try again in 15 minutes.")
     u=db.scalar(select(User).where(User.email==email))
-    if not u or not verify_password(password,u.password_hash): raise HTTPException(401,"Email or password is incorrect.")
+    if not u or not verify_password(password,u.password_hash):
+        recent.append(now); login_attempts[key]=recent
+        raise HTTPException(401,"Email or password is incorrect.")
+    login_attempts.pop(key,None)
     request.session.clear(); request.session["uid"]=u.id
     log(db,u,None,"signed_in","Successful sign-in"); db.commit()
     return {"ok":True,"user":{"name":u.full_name,"email":u.email}}
@@ -328,3 +338,13 @@ def report_summary(u:User=Depends(current_user),db:Session=Depends(db_session)):
     open_items=[x for x in recon["items"] if x["balance"]>0]
     overdue=[x for x in open_items if date.fromisoformat(x["due_date"])<today]
     return {"generated_at":datetime.now(timezone.utc).isoformat(),"invoice_count":len(recon["items"]),"gross_invoiced":recon["invoice_total"],"cash_received":recon["paid_total"],"outstanding":recon["balance_total"],"overdue_count":len(overdue),"overdue_value":sum(x["balance"] for x in overdue),"collection_rate":round(recon["paid_total"]/recon["invoice_total"]*100,2) if recon["invoice_total"] else 0}
+
+@app.get("/api/buyers")
+def buyers(u:User=Depends(current_user),db:Session=Depends(db_session)):
+    rows=db.execute(select(Invoice.buyer_name,func.count(Invoice.id),func.coalesce(func.sum(Invoice.amount),0)).where(Invoice.workspace_id==u.workspace_id).group_by(Invoice.buyer_name).order_by(func.sum(Invoice.amount).desc()).limit(500)).all()
+    output=[]
+    for name,count,total in rows:
+        ids=list(db.scalars(select(Invoice.id).where(Invoice.workspace_id==u.workspace_id,Invoice.buyer_name==name)))
+        paid=db.scalar(select(func.coalesce(func.sum(Payment.amount),0)).where(Payment.workspace_id==u.workspace_id,Payment.invoice_id.in_(ids))) if ids else Decimal("0")
+        output.append({"buyer_name":name,"invoice_count":count,"invoiced":float(total),"received":float(paid or 0),"outstanding":float(max(Decimal("0"),Decimal(total)-Decimal(paid or 0)))})
+    return {"buyers":output}
