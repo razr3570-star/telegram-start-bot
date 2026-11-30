@@ -26,6 +26,10 @@ def test_workspace_invoice_payment_task_and_reports():
     assert buyers[0]["outstanding"]==600
     assert client.get("/api/tasks").json()["tasks"][0]["title"]=="Collect POD"
     assert client.get("/api/reports/summary").json()["outstanding"]==600
+    other=TestClient(app,base_url="https://testserver")
+    other_token=other.get("/api/csrf").json()["csrf"]
+    other.post("/api/register",headers={"X-CSRF-Token":other_token},json={"name":"Other Owner","email":"other@example.test","password":"another-isolated-password","workspace":"Other Co"})
+    assert other.get("/api/invoices").json()["invoices"]==[]
 
 def test_payment_cannot_exceed_balance():
     client=TestClient(app,base_url="https://testserver")
