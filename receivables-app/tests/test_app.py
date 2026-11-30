@@ -21,6 +21,7 @@ def test_workspace_invoice_payment_task_and_reports():
     rec=client.get("/api/reconciliation").json()
     assert rec["paid_total"]==400
     assert rec["balance_total"]==600
+    assert client.get("/api/dashboard").json()["total"]==600
     buyers=client.get("/api/buyers").json()["buyers"]
     assert buyers[0]["outstanding"]==600
     assert client.get("/api/tasks").json()["tasks"][0]["title"]=="Collect POD"
