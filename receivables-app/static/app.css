@@ -130,3 +130,126 @@ footer{margin-top:50px}
 @media(max-width:900px){.shell{padding:0 22px}.analytics-grid{grid-template-columns:1fr 1fr}.age-row{grid-template-columns:1fr 1fr 62px}.card-mark{font-size:7px}}
 @media(max-width:650px){.shell{padding:0 14px}.welcome{padding-top:35px}.stats{gap:9px}.stats article{min-height:100px;padding:14px}.stats b{font-size:23px}.analytics-grid{grid-template-columns:1fr;gap:10px}.analytics-card{padding:17px}.analytics-title h2{font-size:16px}.age-row{grid-template-columns:1fr 1fr 60px}.section-kicker{font-size:7px}.toolbar{margin-top:18px}.blocker-list{gap:7px}.blocker-item{padding:10px}.pipeline-legend{gap:9px}.focus-row{grid-template-columns:24px 1fr 20px 42px}footer{margin-top:30px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important}}
+
+
+/* READABILITY PASS — comfortable working sizes, no magnifying glass */
+html{font-size:16px}
+body{font-size:15px;line-height:1.55}
+.shell{max-width:1480px;padding-left:38px;padding-right:38px}
+.brand{font-size:13px;letter-spacing:1.1px}
+#navUser{font-size:13px}
+#navUser .ghost{font-size:12px;padding:11px 15px}
+label{font-size:11px;letter-spacing:1.2px;margin-bottom:10px}
+.welcome{padding:48px 0 30px}
+.welcome h1{font-size:clamp(40px,4vw,52px);line-height:1.12}
+.welcome p{font-size:15px;line-height:1.65}
+.welcome>.primary{font-size:13px;padding:16px 22px;min-height:48px}
+.stats{gap:16px}
+.stats article{padding:22px 22px;min-height:124px}
+.stats small{font-size:10px;letter-spacing:1.1px}
+.stats b{font-size:32px;margin:10px 0 5px}
+.stats span{font-size:12px}
+.section-kicker{font-size:10px;letter-spacing:1.3px;padding-bottom:12px}
+.analytics-card{padding:23px 25px}
+.analytics-title label{font-size:10px;letter-spacing:1.2px}
+.analytics-title h2{font-size:21px;line-height:1.25}
+.analytics-title p{font-size:13px;line-height:1.5}
+.card-mark{font-size:10px;letter-spacing:.7px}
+.ageing-chart{gap:15px}
+.age-row{grid-template-columns:1fr 1.15fr 92px;gap:15px}
+.age-label{gap:3px}
+.age-label span{font-size:13px}
+.age-label b{font-size:14px}
+.age-track{height:11px}
+.age-row>small{font-size:11px}
+.action-hero{gap:17px;padding-bottom:18px}
+.action-hero strong{font-size:43px}
+.action-hero span{font-size:14px;max-width:175px}
+.action-line{padding:13px 0;font-size:13px}
+.action-line b{font-size:14px}
+.pipeline-total b{font-size:35px}
+.pipeline-total span{font-size:13px}
+.pipeline-stack{height:15px}
+.pipeline-legend{gap:13px 18px;margin-top:18px}
+.pipeline-legend span{font-size:12px;gap:9px}
+.pipeline-legend b{font-size:13px}
+.pipe-dot{width:9px;height:9px}
+.focus-row{grid-template-columns:32px 1fr 26px 55px;gap:10px;padding:13px 0}
+.focus-rank{font-size:12px}
+.focus-row>span:nth-child(2){font-size:13px}
+.focus-row>b{font-size:14px}
+.focus-row>i{font-size:11px}
+.empty-insight{font-size:13px;line-height:1.65;padding:17px 0}
+.toolbar{margin:25px 0 15px;gap:14px}
+.view,.secondary,.ghost{font-size:12px;padding:12px 16px}
+.tools{gap:10px}
+.tools input{font-size:13px;padding:12px 14px;width:280px}
+.panel{padding:24px}
+.panel-head{margin-bottom:20px}
+.panel-head h2{font-size:20px;margin-bottom:7px}
+.panel-head p{font-size:13px;line-height:1.5}
+.secure{font-size:10px;letter-spacing:.8px}
+.blocker-list{gap:12px}
+.blocker-item{padding:15px}
+.blocker-item b{font-size:22px;margin-bottom:6px}
+.blocker-item span{font-size:12px}
+.table-wrap{border-radius:8px}
+th{font-size:10px;letter-spacing:.8px;padding:16px 13px}
+td{font-size:13px;padding:16px 13px}
+.status{font-size:11px;padding:6px 9px}
+.edit{font-size:12px;padding:6px}
+.footnote{font-size:12px;line-height:1.7;padding:22px 0}
+.activity article{font-size:13px;padding:17px 9px}
+.activity small{font-size:11px}
+footer{font-size:10px;min-height:60px}
+.primary{font-size:13px;padding:14px 19px}
+.auth-card{padding:32px}
+.auth-card h2{font-size:28px}
+.auth-card p{font-size:14px}
+.auth-card label,dialog label{font-size:12px}
+.auth-card input,dialog input,dialog select,dialog textarea{font-size:14px;padding:14px}
+.auth-card>form>small{font-size:11px}
+.tab{font-size:13px;padding-bottom:15px}
+.promise{font-size:10px}
+.intro p{font-size:16px;line-height:1.8}
+.intro h1{font-size:clamp(42px,5vw,68px)}
+dialog{padding:28px}
+.modalhead h2{font-size:23px}
+#detailBody{font-size:14px;line-height:1.8}
+.detail-actions button{font-size:12px;padding:11px 13px}
+@media(max-width:900px){
+ .shell{padding-left:24px;padding-right:24px}
+ .analytics-card{padding:20px}
+ .age-row{grid-template-columns:1fr 1fr 78px}
+}
+@media(max-width:650px){
+ html{font-size:15px}
+ .shell{padding-left:16px;padding-right:16px}
+ .brand{font-size:11px}
+ #navUser{font-size:11px}
+ .welcome h1{font-size:36px}
+ .welcome p{font-size:14px}
+ .stats{gap:9px}
+ .stats article{padding:15px;min-height:108px}
+ .stats small{font-size:9px}
+ .stats b{font-size:25px}
+ .stats span{font-size:11px}
+ .analytics-card{padding:17px}
+ .analytics-title h2{font-size:19px}
+ .analytics-title p{font-size:12px}
+ .age-row{grid-template-columns:1fr 1fr 65px;gap:9px}
+ .age-label span{font-size:12px}
+ .age-label b{font-size:13px}
+ .age-row>small{font-size:10px}
+ .action-line{font-size:12px}
+ .pipeline-legend span{font-size:11px}
+ .focus-row>span:nth-child(2){font-size:12px}
+ .panel{padding:15px}
+ .panel-head h2{font-size:18px}
+ .panel-head p{font-size:12px}
+ th{font-size:9px;padding:12px 10px}
+ td{font-size:12px;padding:13px 10px}
+ .tools input{font-size:13px;min-width:100%}
+ .view,.secondary{font-size:11px;padding:11px 13px}
+ footer{font-size:8px}
+}
