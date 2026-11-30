@@ -5,7 +5,7 @@ os.environ.setdefault("SECRET_KEY","test-only-secret-key-that-is-long-enough")
 from main import app
 
 def test_workspace_invoice_payment_task_and_reports():
-    client=TestClient(app)
+    client=TestClient(app,base_url="https://testserver")
     token=client.get("/api/csrf").json()["csrf"]
     headers={"X-CSRF-Token":token}
     reg=client.post("/api/register",headers=headers,json={"name":"Test Owner","email":"owner@example.test","password":"a-very-long-test-password","workspace":"Test Co"})
@@ -27,7 +27,7 @@ def test_workspace_invoice_payment_task_and_reports():
     assert client.get("/api/reports/summary").json()["outstanding"]==600
 
 def test_payment_cannot_exceed_balance():
-    client=TestClient(app)
+    client=TestClient(app,base_url="https://testserver")
     token=client.get("/api/csrf").json()["csrf"]
     headers={"X-CSRF-Token":token}
     client.post("/api/register",headers=headers,json={"name":"Second Owner","email":"second@example.test","password":"another-long-test-password","workspace":"Second Co"})
@@ -37,6 +37,6 @@ def test_payment_cannot_exceed_balance():
     assert over.status_code==400
 
 def test_mutations_require_csrf():
-    client=TestClient(app)
+    client=TestClient(app,base_url="https://testserver")
     response=client.post("/api/register",json={"name":"No CSRF","email":"csrf@example.test","password":"long-enough-password"})
     assert response.status_code==403
