@@ -260,6 +260,7 @@ def import_csv(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session
     db.commit(); return {"added":added,"skipped":skipped}
 @app.post("/api/invoices/{invoice_id}/activity")
 def add_activity(invoice_id:int,p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
     i=db.scalar(select(Invoice).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id))
     if not i: raise HTTPException(404,"Invoice not found.")
     detail=str(p.get("detail","")).strip()
