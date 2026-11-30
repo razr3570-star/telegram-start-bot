@@ -1,0 +1,32 @@
+name: Receivables application checks
+on:
+  push:
+    branches: [receivables-resolution-site]
+    paths:
+      - "receivables-app/**"
+      - ".github/workflows/receivables-check.yml"
+  workflow_dispatch:
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install dependencies
+        run: |
+          python -m pip install -r receivables-app/requirements.txt pytest httpx
+      - name: Compile Python
+        run: python -m py_compile receivables-app/main.py
+      - name: Check browser JavaScript syntax
+        run: node --check receivables-app/static/app.js
+      - name: Test core workflows
+        working-directory: receivables-app
+        env:
+          DATABASE_URL: sqlite:////tmp/receivables-test-ci.db
+          SECRET_KEY: test-only-secret-key-that-is-long-enough
+        run: pytest -q
