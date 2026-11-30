@@ -171,8 +171,12 @@ def create_invoice(p:dict,u:User=Depends(current_user),db:Session=Depends(db_ses
         no=str(p.get("invoice_number","")).strip()[:80]; buyer=str(p.get("buyer_name","")).strip()[:180]; amount=Decimal(str(p.get("amount","0"))); due=date.fromisoformat(str(p.get("due_date","")))
     except (ValueError,InvalidOperation): raise HTTPException(400,"Check invoice number, amount and due date.")
     if not no or not buyer or amount<=0 or amount>Decimal("999999999999"): raise HTTPException(400,"Invoice number, buyer and a positive amount are required.")
-    blocker=str(p.get("blocker","")).strip()[:80] or suggest_blocker(str(p.get("notes","")))
-    i=Invoice(workspace_id=u.workspace_id,invoice_number=no,buyer_name=buyer,amount=amount,due_date=due,blocker=blocker,status="Open",notes=str(p.get("notes",""))[:3000],owner=str(p.get("owner",""))[:120])
+    notes=str(p.get("notes",""))[:3000]
+    blocker=str(p.get("blocker","")).strip()[:80]
+    if not blocker or blocker=="Unclassified": blocker=suggest_blocker(notes)
+    status=str(p.get("status","Open")).strip()[:40] or "Open"
+    if status not in {"Open","In review","Needs evidence","Needs action","Follow-up ready","Paid","Closed"}: raise HTTPException(400,"Choose a valid invoice status.")
+    i=Invoice(workspace_id=u.workspace_id,invoice_number=no,buyer_name=buyer,amount=amount,due_date=due,blocker=blocker,status=status,notes=notes,owner=str(p.get("owner",""))[:120])
     db.add(i)
     try: db.flush()
     except Exception: db.rollback(); raise HTTPException(409,"That invoice number already exists in this workspace.")
