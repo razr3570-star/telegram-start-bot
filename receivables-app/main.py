@@ -194,6 +194,7 @@ def list_invoices(q:str="",status:str="",u:User=Depends(current_user),db:Session
     return {"invoices":[invoice_json(i) for i in db.scalars(stmt.order_by(Invoice.due_date.asc()).limit(500))]}
 @app.post("/api/invoices")
 def create_invoice(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
     try:
         no=str(p.get("invoice_number","")).strip()[:80]; buyer=str(p.get("buyer_name","")).strip()[:180]; amount=Decimal(str(p.get("amount","0"))); due=date.fromisoformat(str(p.get("due_date","")))
     except (ValueError,InvalidOperation): raise HTTPException(400,"Check invoice number, amount and due date.")
@@ -202,7 +203,7 @@ def create_invoice(p:dict,u:User=Depends(current_user),db:Session=Depends(db_ses
     blocker=str(p.get("blocker","")).strip()[:80]
     if not blocker or blocker=="Unclassified": blocker=suggest_blocker(notes)
     status=str(p.get("status","Open")).strip()[:40] or "Open"
-    if status not in {"Open","In review","Needs evidence","Needs action","Follow-up ready","Paid","Closed"}: raise HTTPException(400,"Choose a valid invoice status.")
+    if status not in {"Open","In review","Needs evidence","Needs action","Follow-up ready","Partially paid","Paid","Closed"}: raise HTTPException(400,"Choose a valid invoice status.")
     i=Invoice(workspace_id=u.workspace_id,invoice_number=no,buyer_name=buyer,amount=amount,due_date=due,blocker=blocker,status=status,notes=notes,owner=str(p.get("owner",""))[:120])
     db.add(i)
     try: db.flush()
@@ -210,14 +211,19 @@ def create_invoice(p:dict,u:User=Depends(current_user),db:Session=Depends(db_ses
     log(db,u,i,"invoice_created","Invoice added to register"); db.commit(); return invoice_json(i)
 @app.patch("/api/invoices/{invoice_id}")
 def update_invoice(invoice_id:int,p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
     i=db.scalar(select(Invoice).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id))
     if not i: raise HTTPException(404,"Invoice not found.")
     for key,limit in [("blocker",80),("status",40),("notes",3000),("owner",120)]:
-        if key in p: setattr(i,key,str(p[key])[:limit])
+        if key in p:
+            value=str(p[key])[:limit]
+            if key=="status" and value not in {"Open","In review","Needs evidence","Needs action","Follow-up ready","Partially paid","Paid","Closed"}: raise HTTPException(400,"Choose a valid invoice status.")
+            setattr(i,key,value)
     if "blocker" not in p and "notes" in p and i.blocker=="Unclassified": i.blocker=suggest_blocker(i.notes)
     log(db,u,i,"invoice_updated","Updated: "+", ".join(k for k in p if k in {"blocker","status","notes","owner"})); db.commit(); return invoice_json(i)
 @app.post("/api/invoices/import")
 def import_csv(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
     raw=str(p.get("csv","")).lstrip("\ufeff")
     if len(raw)>1_000_000: raise HTTPException(413,"CSV must be smaller than 1 MB.")
     try: reader=csv.DictReader(io.StringIO(raw)); headers={h.strip().lower() for h in (reader.fieldnames or [])}
@@ -295,7 +301,8 @@ def create_task(p:dict,u:User=Depends(current_user),db:Session=Depends(db_sessio
     title=str(p.get("title","")).strip()[:180]
     try: due=date.fromisoformat(str(p.get("due_date","")))
     except ValueError: raise HTTPException(400,"Choose a valid task due date.")
-    invoice_id=int(p["invoice_id"]) if p.get("invoice_id") else None
+    try: invoice_id=int(p["invoice_id"]) if p.get("invoice_id") else None
+    except (ValueError,TypeError): raise HTTPException(400,"Choose a valid invoice.")
     if invoice_id and not db.scalar(select(Invoice.id).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id)): raise HTTPException(404,"Invoice not found.")
     if len(title)<3: raise HTTPException(400,"Task title must contain at least 3 characters.")
     priority=str(p.get("priority","Normal"))
