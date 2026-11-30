@@ -1,0 +1,42 @@
+from fastapi.testclient import TestClient
+import os
+os.environ.setdefault("DATABASE_URL","sqlite:////tmp/receivables-test.db")
+os.environ.setdefault("SECRET_KEY","test-only-secret-key-that-is-long-enough")
+from main import app
+
+def test_workspace_invoice_payment_task_and_reports():
+    client=TestClient(app)
+    token=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    reg=client.post("/api/register",headers=headers,json={"name":"Test Owner","email":"owner@example.test","password":"a-very-long-test-password","workspace":"Test Co"})
+    assert reg.status_code==200,reg.text
+    inv=client.post("/api/invoices",headers=headers,json={"invoice_number":"T-001","buyer_name":"Buyer One","amount":"1000","due_date":"2026-12-01","notes":"Missing POD"})
+    assert inv.status_code==200,inv.text
+    assert inv.json()["blocker"]=="Missing POD"
+    task=client.post("/api/tasks",headers=headers,json={"title":"Collect POD","invoice_id":inv.json()["id"],"due_date":"2026-12-02","priority":"High"})
+    assert task.status_code==200,task.text
+    payment=client.post("/api/payments",headers=headers,json={"invoice_id":inv.json()["id"],"amount":"400","paid_on":"2026-11-30","reference":"UTR-1","method":"NEFT"})
+    assert payment.status_code==200,payment.text
+    assert payment.json()["balance"]==600
+    rec=client.get("/api/reconciliation").json()
+    assert rec["paid_total"]==400
+    assert rec["balance_total"]==600
+    buyers=client.get("/api/buyers").json()["buyers"]
+    assert buyers[0]["outstanding"]==600
+    assert client.get("/api/tasks").json()["tasks"][0]["title"]=="Collect POD"
+    assert client.get("/api/reports/summary").json()["outstanding"]==600
+
+def test_payment_cannot_exceed_balance():
+    client=TestClient(app)
+    token=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    client.post("/api/register",headers=headers,json={"name":"Second Owner","email":"second@example.test","password":"another-long-test-password","workspace":"Second Co"})
+    inv=client.post("/api/invoices",headers=headers,json={"invoice_number":"T-002","buyer_name":"Buyer Two","amount":"50","due_date":"2026-12-01"})
+    assert inv.status_code==200
+    over=client.post("/api/payments",headers=headers,json={"invoice_id":inv.json()["id"],"amount":"51","paid_on":"2026-11-30"})
+    assert over.status_code==400
+
+def test_mutations_require_csrf():
+    client=TestClient(app)
+    response=client.post("/api/register",json={"name":"No CSRF","email":"csrf@example.test","password":"long-enough-password"})
+    assert response.status_code==403
