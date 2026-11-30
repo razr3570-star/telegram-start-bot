@@ -287,9 +287,12 @@ def create_payment(p:dict,u:User=Depends(current_user),db:Session=Depends(db_ses
     i=db.scalar(select(Invoice).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id).with_for_update())
     if not i: raise HTTPException(404,"Invoice not found.")
     if amount<=0 or amount>Decimal("999999999999"): raise HTTPException(400,"Payment must be a positive amount.")
+    reference=str(p.get("reference","")).strip()[:160]
+    if reference and db.scalar(select(Payment.id).where(Payment.workspace_id==u.workspace_id,Payment.reference==reference)):
+        raise HTTPException(409,"That payment reference is already recorded in this workspace.")
     already=db.scalar(select(func.coalesce(func.sum(Payment.amount),0)).where(Payment.invoice_id==i.id,Payment.workspace_id==u.workspace_id)) or Decimal("0")
     if already+amount>i.amount: raise HTTPException(400,"This payment exceeds the remaining invoice balance.")
-    payment=Payment(workspace_id=u.workspace_id,invoice_id=i.id,amount=amount,paid_on=paid_on,reference=str(p.get("reference",""))[:160],method=str(p.get("method","Bank transfer"))[:40],notes=str(p.get("notes",""))[:1000],created_by=u.id)
+    payment=Payment(workspace_id=u.workspace_id,invoice_id=i.id,amount=amount,paid_on=paid_on,reference=reference,method=str(p.get("method","Bank transfer"))[:40],notes=str(p.get("notes",""))[:1000],created_by=u.id)
     db.add(payment); db.flush()
     new_paid=already+amount
     if new_paid>=i.amount: i.status="Paid"
