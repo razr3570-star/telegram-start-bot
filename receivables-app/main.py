@@ -252,7 +252,9 @@ def import_csv(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session
             seen.add(no)
             notes=str(r.get("notes",""))[:3000]
             blocker=str(r.get("blocker","")).strip()[:80] or suggest_blocker(notes)
-            db.add(Invoice(workspace_id=u.workspace_id,invoice_number=no,buyer_name=buyer,amount=amount,due_date=due,blocker=blocker,status=str(r.get("status","Open"))[:40],notes=notes,owner=str(r.get("owner",""))[:120])); added+=1
+            status=str(r.get("status","Open")).strip()[:40] or "Open"
+            if status not in {"Open","In review","Needs evidence","Needs action","Follow-up ready","Paid","Closed"}: raise ValueError()
+            db.add(Invoice(workspace_id=u.workspace_id,invoice_number=no,buyer_name=buyer,amount=amount,due_date=due,blocker=blocker,status=status,notes=notes,owner=str(r.get("owner",""))[:120])); added+=1
         except Exception: skipped+=1
     log(db,u,None,"csv_import",f"Imported {added}; skipped {skipped}")
     db.commit(); return {"added":added,"skipped":skipped}
@@ -281,7 +283,7 @@ def create_payment(p:dict,u:User=Depends(current_user),db:Session=Depends(db_ses
     try:
         invoice_id=int(p.get("invoice_id")); amount=Decimal(str(p.get("amount","0"))); paid_on=date.fromisoformat(str(p.get("paid_on","")))
     except (ValueError,InvalidOperation,TypeError): raise HTTPException(400,"Choose an invoice, valid amount and payment date.")
-    i=db.scalar(select(Invoice).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id))
+    i=db.scalar(select(Invoice).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id).with_for_update())
     if not i: raise HTTPException(404,"Invoice not found.")
     if amount<=0 or amount>Decimal("999999999999"): raise HTTPException(400,"Payment must be a positive amount.")
     already=db.scalar(select(func.coalesce(func.sum(Payment.amount),0)).where(Payment.invoice_id==i.id,Payment.workspace_id==u.workspace_id)) or Decimal("0")
