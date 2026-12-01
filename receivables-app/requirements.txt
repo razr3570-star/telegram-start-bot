@@ -3,3 +3,6 @@ uvicorn[standard]==0.34.0
 SQLAlchemy==2.0.40
 psycopg[binary]==3.3.3
 itsdangerous==2.2.0
+boto3==1.42.30
+python-multipart==0.0.20
+clamd==1.0.2
