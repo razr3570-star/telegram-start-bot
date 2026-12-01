@@ -371,6 +371,8 @@ def storage_client():
     return boto3.client("s3",endpoint_url=STORAGE_ENDPOINT,region_name=STORAGE_REGION,aws_access_key_id=os.environ["NEON_STORAGE_ACCESS_KEY"],aws_secret_access_key=os.environ["NEON_STORAGE_SECRET_KEY"],config=Config(signature_version="s3v4",s3={"addressing_style":"path"}))
 @app.get("/api/documents")
 def list_documents(invoice_id:int,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    if not db.scalar(select(Invoice.id).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id)):
+        raise HTTPException(404,"Invoice not found.")
     rows=db.scalars(select(Document).where(Document.workspace_id==u.workspace_id,Document.invoice_id==invoice_id).order_by(Document.created_at.desc()))
     return {"documents":[{"id":d.id,"filename":d.filename,"content_type":d.content_type,"size_bytes":d.size_bytes,"scan_status":d.scan_status,"created_at":d.created_at.isoformat()} for d in rows]}
 @app.post("/api/documents/presign")
@@ -393,18 +395,24 @@ def presign_document(p:dict,u:User=Depends(current_user),db:Session=Depends(db_s
     return {"document_id":d.id,"upload_url":url,"headers":{"Content-Type":content_type},"expires_in":900}
 @app.post("/api/documents/{document_id}/complete")
 def complete_document(document_id:int,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
     d=db.scalar(select(Document).where(Document.id==document_id,Document.workspace_id==u.workspace_id))
     if not d: raise HTTPException(404,"Document not found.")
     try:
         head=storage_client().head_object(Bucket=STORAGE_BUCKET,Key=d.object_key)
     except Exception: raise HTTPException(400,"Upload is not yet present in private storage.")
     if int(head.get("ContentLength",0))!=d.size_bytes: raise HTTPException(400,"Uploaded file size does not match the declared size.")
+    if str(head.get("ContentType","")).lower()!=d.content_type:
+        raise HTTPException(400,"Uploaded file content type does not match the declared type.")
     d.scan_status="quarantined"; log(db,u,db.get(Invoice,d.invoice_id),"document_uploaded",f"{d.filename} uploaded; security scan required"); db.commit()
     return {"ok":True,"scan_status":d.scan_status,"message":"Uploaded to private storage. File remains quarantined until ClamAV scanning is configured and passes."}
 @app.post("/api/documents/{document_id}/scan")
 def scan_document(document_id:int,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
     d=db.scalar(select(Document).where(Document.id==document_id,Document.workspace_id==u.workspace_id))
     if not d: raise HTTPException(404,"Document not found.")
+    if d.scan_status not in {"quarantined","infected"}:
+        raise HTTPException(409,"Document must finish uploading before it can be scanned.")
     host=os.environ.get("CLAMD_HOST","")
     if not host: raise HTTPException(503,"ClamAV scanner is not connected. Document remains quarantined.")
     try:
@@ -460,6 +468,7 @@ def update_team_member(member_id:int,p:dict,u:User=Depends(current_user),db:Sess
     return {"ok":True,"role":member.role}
 @app.post("/api/communications/draft")
 def communication_draft(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
     invoice_id=p.get("invoice_id")
     i=db.scalar(select(Invoice).where(Invoice.id==int(invoice_id),Invoice.workspace_id==u.workspace_id)) if invoice_id else None
     if invoice_id and not i: raise HTTPException(404,"Invoice not found.")
@@ -467,15 +476,17 @@ def communication_draft(p:dict,u:User=Depends(current_user),db:Session=Depends(d
     number=(i.invoice_number if i else str(p.get("invoice_number",""))[:80])
     amount=i.amount if i else Decimal(str(p.get("amount","0") or "0"))
     purpose=str(p.get("purpose","payment_status")).lower()
+    if purpose not in {"payment_status","missing_document","dispute"}:
+        raise HTTPException(400,"Choose a valid communication draft type.")
     if purpose=="missing_document":
         subject=f"Documents required to process invoice {number}"
-        body=f"Hello {buyer},\\n\\nWe are following up on invoice {number}. Could you please confirm the status of the supporting document(s) required to process this invoice?\\n\\nPlease let us know if any additional information is needed from our side.\\n\\nRegards,\\nAccounts Receivable Team"
+        body=f"Hello {buyer},\n\nWe are following up on invoice {number}. Could you please confirm the status of the supporting document(s) required to process this invoice?\n\nPlease let us know if any additional information is needed from our side.\n\nRegards,\nAccounts Receivable Team"
     elif purpose=="dispute":
         subject=f"Request for clarification — invoice {number}"
-        body=f"Hello {buyer},\\n\\nWe would appreciate clarification on the issue currently holding invoice {number} ({amount}). Please share the specific discrepancy and any supporting details so both teams can review and resolve it.\\n\\nRegards,\\nAccounts Receivable Team"
+        body=f"Hello {buyer},\n\nWe would appreciate clarification on the issue currently holding invoice {number} ({amount}). Please share the specific discrepancy and any supporting details so both teams can review and resolve it.\n\nRegards,\nAccounts Receivable Team"
     else:
         subject=f"Payment status request — invoice {number}"
-        body=f"Hello {buyer},\\n\\nThis is a courteous follow-up regarding invoice {number} for {amount}. Could you please share the current approval or payment status and the expected payment date? If the invoice is awaiting any document or clarification, please let us know so we can assist.\\n\\nRegards,\\nAccounts Receivable Team"
+        body=f"Hello {buyer},\n\nThis is a courteous follow-up regarding invoice {number} for {amount}. Could you please share the current approval or payment status and the expected payment date? If the invoice is awaiting any document or clarification, please let us know so we can assist.\n\nRegards,\nAccounts Receivable Team"
     log(db,u,i,"communication_draft_created",f"Prepared {purpose} follow-up draft for {buyer}"); db.commit()
     return {"subject":subject,"body":body,"approval_required":True,"sent":False}
 @app.get("/api/buyers")
