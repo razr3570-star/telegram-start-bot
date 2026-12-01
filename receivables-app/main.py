@@ -347,6 +347,50 @@ def report_summary(u:User=Depends(current_user),db:Session=Depends(db_session)):
     overdue=[x for x in open_items if date.fromisoformat(x["due_date"])<today]
     return {"generated_at":datetime.now(timezone.utc).isoformat(),"invoice_count":len(recon["items"]),"gross_invoiced":recon["invoice_total"],"cash_received":recon["paid_total"],"outstanding":recon["balance_total"],"overdue_count":len(overdue),"overdue_value":sum(x["balance"] for x in overdue),"collection_rate":round(recon["paid_total"]/recon["invoice_total"]*100,2) if recon["invoice_total"] else 0}
 
+@app.get("/api/reports/export.csv")
+def export_report(u:User=Depends(current_user),db:Session=Depends(db_session)):
+    rows=list(db.scalars(select(Invoice).where(Invoice.workspace_id==u.workspace_id).order_by(Invoice.buyer_name,Invoice.due_date)))
+    out=io.StringIO(); writer=csv.writer(out)
+    writer.writerow(["invoice_number","buyer_name","invoice_amount","received","outstanding","due_date","days_overdue","blocker","status","owner"])
+    for i in rows:
+        paid=db.scalar(select(func.coalesce(func.sum(Payment.amount),0)).where(Payment.workspace_id==u.workspace_id,Payment.invoice_id==i.id)) or Decimal("0")
+        writer.writerow([i.invoice_number,i.buyer_name,str(i.amount),str(paid),str(max(Decimal("0"),i.amount-paid)),i.due_date.isoformat(),max(0,(date.today()-i.due_date).days),i.blocker,i.status,i.owner])
+    from fastapi.responses import StreamingResponse
+    return StreamingResponse(iter([out.getvalue()]),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=receivables-report.csv"})
+@app.get("/api/team")
+def team(u:User=Depends(current_user),db:Session=Depends(db_session)):
+    members=db.scalars(select(User).where(User.workspace_id==u.workspace_id).order_by(User.created_at))
+    return {"members":[{"id":m.id,"name":m.full_name,"email":m.email,"role":m.role,"created_at":m.created_at.isoformat()} for m in members]}
+@app.patch("/api/team/{member_id}")
+def update_team_member(member_id:int,p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    if u.role!="owner": raise HTTPException(403,"Only the workspace owner can change team permissions.")
+    member=db.scalar(select(User).where(User.id==member_id,User.workspace_id==u.workspace_id))
+    if not member: raise HTTPException(404,"Team member not found.")
+    role=str(p.get("role",""))
+    if role not in {"admin","member","viewer"}: raise HTTPException(400,"Choose admin, member or viewer.")
+    if member.role=="owner": raise HTTPException(400,"The workspace owner role cannot be changed here.")
+    member.role=role; log(db,u,None,"team_role_updated",f"{member.email} set to {role}"); db.commit()
+    return {"ok":True,"role":member.role}
+@app.post("/api/communications/draft")
+def communication_draft(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    invoice_id=p.get("invoice_id")
+    i=db.scalar(select(Invoice).where(Invoice.id==int(invoice_id),Invoice.workspace_id==u.workspace_id)) if invoice_id else None
+    if invoice_id and not i: raise HTTPException(404,"Invoice not found.")
+    buyer=(i.buyer_name if i else str(p.get("buyer_name","Buyer"))[:180])
+    number=(i.invoice_number if i else str(p.get("invoice_number",""))[:80])
+    amount=i.amount if i else Decimal(str(p.get("amount","0") or "0"))
+    purpose=str(p.get("purpose","payment_status")).lower()
+    if purpose=="missing_document":
+        subject=f"Documents required to process invoice {number}"
+        body=f"Hello {buyer},\\n\\nWe are following up on invoice {number}. Could you please confirm the status of the supporting document(s) required to process this invoice?\\n\\nPlease let us know if any additional information is needed from our side.\\n\\nRegards,\\nAccounts Receivable Team"
+    elif purpose=="dispute":
+        subject=f"Request for clarification — invoice {number}"
+        body=f"Hello {buyer},\\n\\nWe would appreciate clarification on the issue currently holding invoice {number} ({amount}). Please share the specific discrepancy and any supporting details so both teams can review and resolve it.\\n\\nRegards,\\nAccounts Receivable Team"
+    else:
+        subject=f"Payment status request — invoice {number}"
+        body=f"Hello {buyer},\\n\\nThis is a courteous follow-up regarding invoice {number} for {amount}. Could you please share the current approval or payment status and the expected payment date? If the invoice is awaiting any document or clarification, please let us know so we can assist.\\n\\nRegards,\\nAccounts Receivable Team"
+    log(db,u,i,"communication_draft_created",f"Prepared {purpose} follow-up draft for {buyer}"); db.commit()
+    return {"subject":subject,"body":body,"approval_required":True,"sent":False}
 @app.get("/api/buyers")
 def buyers(u:User=Depends(current_user),db:Session=Depends(db_session)):
     rows=db.execute(select(Invoice.buyer_name,func.count(Invoice.id),func.coalesce(func.sum(Invoice.amount),0)).where(Invoice.workspace_id==u.workspace_id).group_by(Invoice.buyer_name).order_by(func.sum(Invoice.amount).desc()).limit(500)).all()
