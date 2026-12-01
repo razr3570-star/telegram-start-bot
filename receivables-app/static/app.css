@@ -298,3 +298,12 @@ dialog{padding:28px}
 #operationsContent td small{color:#81877e;font-size:11px}
 #operationsPanel{padding-top:5px}
 @media(max-width:650px){.ops-toolbar{justify-content:stretch}.ops-toolbar button{flex:1}.recon-summary{gap:7px}.recon-summary article{padding:10px}.recon-summary b{font-size:16px}.recon-summary small{font-size:8px}}
+
+.document-vault{margin-top:24px;padding-top:20px;border-top:1px solid #e5e3dc}
+.document-vault h3{font:600 18px 'Space Grotesk';margin:0 0 5px;color:#24372c}
+.document-vault>p{font-size:12px;color:#7b8379;margin:0 0 14px}
+.document-vault input[type=file]{width:100%;padding:12px;border:1px dashed #aab5a8;border-radius:8px;background:#f8f8f3}
+.document-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid #e7e5de;font-size:13px}
+.document-row small{display:block;color:#7c847b;margin-top:4px;font-size:10px}
+.document-row button{font-size:11px;padding:7px 10px;border:1px solid #d5d8cf;border-radius:6px;background:#fff;color:#334638;cursor:pointer}
+@media(max-width:650px){.document-row{align-items:flex-start;flex-direction:column}.document-row>span:last-child{display:flex;gap:7px}}
