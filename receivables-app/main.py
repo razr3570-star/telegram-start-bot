@@ -7,7 +7,8 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy import create_engine, String, Integer, Numeric, Date, DateTime, ForeignKey, Text, UniqueConstraint, func, select
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session\nimport boto3\nfrom botocore.config import Config
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
+import boto3\nfrom botocore.config import Config
 
 DATABASE_URL=os.environ.get("DATABASE_URL","")
 if not DATABASE_URL: raise RuntimeError("DATABASE_URL is required")
@@ -109,7 +110,7 @@ async def security_and_csrf(request:Request,call_next):
     response.headers["X-Content-Type-Options"]="nosniff"
     response.headers["Referrer-Policy"]="strict-origin-when-cross-origin"
     response.headers["X-Frame-Options"]="DENY"
-    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; worker-src 'self' blob: https://cdnjs.cloudflare.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    response.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://*.storage.c-5.ap-southeast-1.aws.neon.tech; worker-src 'self' blob: https://cdnjs.cloudflare.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     response.headers["Permissions-Policy"]="camera=(), microphone=(), geolocation=()"
     response.headers["Cache-Control"]="no-store"
     return response
@@ -377,7 +378,7 @@ def presign_document(p:dict,u:User=Depends(current_user),db:Session=Depends(db_s
     except (ValueError,TypeError): raise HTTPException(400,"Choose an invoice and valid file size.")
     if not db.scalar(select(Invoice.id).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id)): raise HTTPException(404,"Invoice not found.")
     filename=os.path.basename(str(p.get("filename","document"))).replace("\\","_")[:255]
-    content_type=str(p.get("content_type","application/octet-stream")).lower()[:120]
+    content_type=str(p.get("content_type") or mimetypes.guess_type(filename)[0] or "application/octet-stream").lower()[:120]
     allowed={"application/pdf","image/jpeg","image/png","image/webp","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/msword","application/vnd.ms-excel","text/csv"}
     if content_type not in allowed: raise HTTPException(415,"Allowed files: PDF, JPG, PNG, WEBP, DOC, DOCX, XLS, XLSX and CSV.")
     if size<=0 or size>5*1024*1024*1024: raise HTTPException(413,"A single direct upload must be between 1 byte and 5 GB.")
