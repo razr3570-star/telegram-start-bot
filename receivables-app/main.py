@@ -8,7 +8,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy import create_engine, String, Integer, Numeric, Date, DateTime, ForeignKey, Text, UniqueConstraint, func, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
-import boto3\nfrom botocore.config import Config
+import boto3
+from botocore.config import Config
 
 DATABASE_URL=os.environ.get("DATABASE_URL","")
 if not DATABASE_URL: raise RuntimeError("DATABASE_URL is required")
