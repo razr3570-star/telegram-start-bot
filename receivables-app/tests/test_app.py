@@ -26,6 +26,11 @@ def test_workspace_invoice_payment_task_and_reports():
     assert buyers[0]["outstanding"]==600
     assert client.get("/api/tasks").json()["tasks"][0]["title"]=="Collect POD"
     assert client.get("/api/reports/summary").json()["outstanding"]==600
+    assert client.get("/api/team").json()["members"][0]["role"]=="owner"
+    draft=client.post("/api/communications/draft",headers=headers,json={"invoice_id":inv.json()["id"],"purpose":"payment_status"})
+    assert draft.status_code==200 and draft.json()["sent"] is False
+    assert "T-001" in draft.json()["subject"]
+    assert "outstanding" in client.get("/api/reports/export.csv").text
     other=TestClient(app,base_url="https://testserver")
     other_token=other.get("/api/csrf").json()["csrf"]
     other.post("/api/register",headers={"X-CSRF-Token":other_token},json={"name":"Other Owner","email":"other@example.test","password":"another-isolated-password","workspace":"Other Co"})
