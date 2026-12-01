@@ -1,21 +1,69 @@
-# Receivables Resolution Desk — early-access application
+# Receivables Resolution Desk
 
-## Working features
-- Private workspaces with sign-up/sign-in and tenant-scoped invoice, payment, task and activity data.
-- Password hashing (scrypt), signed HTTP-only session cookie, CSRF double-submit protection, security headers, login throttling and workspace write-role checks.
-- Invoice register: create, update, search, CSV import/export and rule-based blocker suggestions.
-- Invoice intake assistant: local browser-side PDF text extraction and OCR for supported scans/images; detected fields are suggestions and must be reviewed.
-- Buyer portfolio: customer-wise invoiced, received and outstanding totals.
-- Payment register: allocate partial or full receipts to an invoice; prevent over-allocation.
-- Reconciliation: invoice value, receipts allocated and remaining balance.
-- Resolution tasks: owner, priority, due date, linked invoice and completion status.
-- Activity history and portfolio summary endpoint.
-- Automated CI checks for Python syntax, browser JavaScript syntax and core API workflows.
+Early-access B2B receivables workflow application for manufacturers, wholesalers, distributors and suppliers.
+
+## Current application capabilities
+
+- Workspace registration and sign-in; workspace-scoped invoice, payment, task, activity and document records.
+- Scrypt password hashing, signed HTTP-only session cookie, CSRF double-submit token, security headers and basic in-memory login throttling.
+- Invoice register with create/update/search, CSV import/export and rules-based blocker suggestions.
+- Browser-side invoice intake assistance. Extracted fields are suggestions and require human review.
+- Buyer portfolio, payment register, partial-payment allocation, reconciliation and portfolio reports.
+- Resolution tasks, activity history and team member listing/owner-controlled role changes.
+- Communication drafts for payment status, missing documents and disputes. Drafts are not sent automatically.
+- Private document storage integration using presigned uploads, workspace-scoped object keys and database metadata.
+- Uploaded documents remain quarantined until a ClamAV scan returns clean. Download is blocked unless scan status is clean.
+- Health endpoint at `/health`; API documentation endpoints are disabled.
+
+## Important security and production limitations
+
+This is an early-access application, **not an audited production finance platform**. Do not upload live sensitive customer documents or rely on it as the system of record until the controls below are completed and independently reviewed.
+
+- ClamAV is optional and is not deployed/configured by the application deployment by default. Without `CLAMD_HOST`, files remain quarantined and cannot be downloaded.
+- The document scan path requires a reachable, secured ClamAV service. Do not expose an unauthenticated ClamAV TCP port to the public internet.
+- Presigned document uploads are direct-to-object-storage; file extension and declared MIME type are not proof of file contents. Malware scanning and additional file validation are required before use.
+- MFA, verified email, password reset/account recovery and invitation delivery are not implemented.
+- Email/WhatsApp sending, accounting/bank integrations and automatic payment collection are not implemented. Communication endpoints only generate drafts.
+- Login throttling is in-memory and resets when the service restarts; it is not distributed rate limiting.
+- Automated backup scheduling and a verified restore drill have not been completed. A snapshot alone is not a tested recovery plan.
+- No independent penetration test, formal privacy/legal contract package, compliance assessment or service-level commitment has been completed.
+- No subscription billing or customer self-service plan management is implemented.
+- No live customer pilot or paid-customer validation is implied by the existence of the application.
+
+## Required environment
+
+- `DATABASE_URL`: PostgreSQL connection string.
+- `SECRET_KEY`: long, random secret used to sign sessions.
+- `NEON_STORAGE_ENDPOINT`, `NEON_STORAGE_REGION`, `NEON_STORAGE_BUCKET`, `NEON_STORAGE_ACCESS_KEY`, `NEON_STORAGE_SECRET_KEY`: private S3-compatible object storage configuration.
+- `CLAMD_HOST` and optionally `CLAMD_PORT`: private ClamAV network service. Leave unset until a secured scanner is actually deployed.
+
+Never commit credentials or place them in client-side code. Use least-privilege database and object-storage credentials.
 
 ## Deployment
-Set DATABASE_URL and a long random SECRET_KEY on the host. Build: pip install -r receivables-app/requirements.txt. Start: cd receivables-app && uvicorn main:app --host 0.0.0.0 --port $PORT.
 
-## File and security boundaries
-Invoice files selected in the browser are read locally for extraction; originals are not uploaded or retained. Server-side document storage, quarantine, ClamAV malware scanning and safe document download are not enabled. Do not upload sensitive source files through any alternate route or treat OCR output as verified accounting data.
+Build command:
 
-This is not yet a fully audited production finance platform. No MFA, email verification/password reset, invitation delivery, granular team administration, outbound email/WhatsApp, accounting/bank integrations, automatic scheduled database backups (the current Neon project does not permit backup schedule creation), restore drill, independent penetration test, or formal legal/privacy contract package is included. One manual Neon snapshot was created before the latest schema expansion. CSV import is limited to 1 MB. The current login throttle is in-memory and resets when the service restarts. Use a restricted DATABASE_URL, unique secrets, written customer authorization and minimum necessary data. Do not promise debt recovery or use this system as a replacement for accounting, legal or compliance advice.
+```sh
+pip install -r receivables-app/requirements.txt
+```
+
+Start command:
+
+```sh
+cd receivables-app && uvicorn main:app --host 0.0.0.0 --port $PORT
+```
+
+The application creates its SQLAlchemy tables at startup. Production schema changes should use reviewed migrations rather than relying on automatic table creation.
+
+## Local tests
+
+```sh
+python -m pip install -r requirements.txt pytest httpx
+DATABASE_URL=sqlite:////tmp/receivables-test.db SECRET_KEY=test-only-secret-key-that-is-long-enough PYTHONPATH=. pytest -q
+```
+
+GitHub Actions also checks Python compilation, browser JavaScript syntax and core API workflows on changes to `receivables-app/**`.
+
+## Product boundaries
+
+The application organizes receivables evidence and workflows. It is not a debt collection or legal service, accounting replacement, funds handler, lender, or guarantee of payment recovery. Customer businesses retain control of external communications, settlements, credit decisions, accounting adjustments and legal escalation. Collect only the minimum data needed and obtain customer authorization before processing their records.
