@@ -54,3 +54,15 @@ def test_mutations_require_csrf():
     client=TestClient(app,base_url="https://testserver")
     response=client.post("/api/register",json={"name":"No CSRF","email":"csrf@example.test","password":"long-enough-password"})
     assert response.status_code==403
+
+
+def test_document_listing_checks_invoice_ownership_and_draft_type():
+    client=TestClient(app,base_url="https://testserver")
+    token=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    reg=client.post("/api/register",headers=headers,json={"name":"Document Owner","email":"docs-owner@example.test","password":"document-owner-long-password","workspace":"Docs Co"})
+    assert reg.status_code==200,reg.text
+    missing=client.get("/api/documents?invoice_id=987654321")
+    assert missing.status_code==404
+    invalid=client.post("/api/communications/draft",headers=headers,json={"purpose":"send_money_now"})
+    assert invalid.status_code==400
