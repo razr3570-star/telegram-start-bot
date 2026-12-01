@@ -96,7 +96,8 @@ class Document(Base):
     size_bytes:Mapped[int]=mapped_column(Integer)
     scan_status:Mapped[str]=mapped_column(String(30),default="pending")
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
-\nBase.metadata.create_all(engine)
+
+Base.metadata.create_all(engine)
 app=FastAPI(title="Receivables Resolution Desk",docs_url=None,redoc_url=None)
 app.add_middleware(SessionMiddleware,secret_key=SECRET_KEY,session_cookie="rrd_session",max_age=60*60*12,same_site="lax",https_only=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
