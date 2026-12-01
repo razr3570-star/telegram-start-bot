@@ -1,13 +1,13 @@
-import os, csv, io, secrets, hashlib, hmac
+import os, csv, io, secrets, hashlib, hmac, uuid, mimetypes, socket
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Optional
-from fastapi import FastAPI, Request, HTTPException, Depends
+from fastapi import FastAPI, Request, HTTPException, Depends, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy import create_engine, String, Integer, Numeric, Date, DateTime, ForeignKey, Text, UniqueConstraint, func, select
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session\nimport boto3\nfrom botocore.config import Config
 
 DATABASE_URL=os.environ.get("DATABASE_URL","")
 if not DATABASE_URL: raise RuntimeError("DATABASE_URL is required")
@@ -82,7 +82,19 @@ class Task(Base):
     created_by:Mapped[int]=mapped_column(ForeignKey("users.id"))
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
 
-Base.metadata.create_all(engine)
+class Document(Base):
+    __tablename__="documents"
+    id:Mapped[int]=mapped_column(Integer,primary_key=True)
+    workspace_id:Mapped[int]=mapped_column(ForeignKey("workspaces.id"),index=True)
+    invoice_id:Mapped[int]=mapped_column(ForeignKey("invoices.id"),index=True)
+    uploaded_by:Mapped[int]=mapped_column(ForeignKey("users.id"))
+    object_key:Mapped[str]=mapped_column(String(500),unique=True)
+    filename:Mapped[str]=mapped_column(String(255))
+    content_type:Mapped[str]=mapped_column(String(120))
+    size_bytes:Mapped[int]=mapped_column(Integer)
+    scan_status:Mapped[str]=mapped_column(String(30),default="pending")
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
+\nBase.metadata.create_all(engine)
 app=FastAPI(title="Receivables Resolution Desk",docs_url=None,redoc_url=None)
 app.add_middleware(SessionMiddleware,secret_key=SECRET_KEY,session_cookie="rrd_session",max_age=60*60*12,same_site="lax",https_only=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
@@ -347,6 +359,78 @@ def report_summary(u:User=Depends(current_user),db:Session=Depends(db_session)):
     overdue=[x for x in open_items if date.fromisoformat(x["due_date"])<today]
     return {"generated_at":datetime.now(timezone.utc).isoformat(),"invoice_count":len(recon["items"]),"gross_invoiced":recon["invoice_total"],"cash_received":recon["paid_total"],"outstanding":recon["balance_total"],"overdue_count":len(overdue),"overdue_value":sum(x["balance"] for x in overdue),"collection_rate":round(recon["paid_total"]/recon["invoice_total"]*100,2) if recon["invoice_total"] else 0}
 
+STORAGE_ENDPOINT=os.environ.get("NEON_STORAGE_ENDPOINT","")
+STORAGE_REGION=os.environ.get("NEON_STORAGE_REGION","ap-southeast-1")
+STORAGE_BUCKET=os.environ.get("NEON_STORAGE_BUCKET","")
+def storage_client():
+    if not all([STORAGE_ENDPOINT,STORAGE_BUCKET,os.environ.get("NEON_STORAGE_ACCESS_KEY"),os.environ.get("NEON_STORAGE_SECRET_KEY")]):
+        raise HTTPException(503,"Private document storage is not configured.")
+    return boto3.client("s3",endpoint_url=STORAGE_ENDPOINT,region_name=STORAGE_REGION,aws_access_key_id=os.environ["NEON_STORAGE_ACCESS_KEY"],aws_secret_access_key=os.environ["NEON_STORAGE_SECRET_KEY"],config=Config(signature_version="s3v4",s3={"addressing_style":"path"}))
+@app.get("/api/documents")
+def list_documents(invoice_id:int,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    rows=db.scalars(select(Document).where(Document.workspace_id==u.workspace_id,Document.invoice_id==invoice_id).order_by(Document.created_at.desc()))
+    return {"documents":[{"id":d.id,"filename":d.filename,"content_type":d.content_type,"size_bytes":d.size_bytes,"scan_status":d.scan_status,"created_at":d.created_at.isoformat()} for d in rows]}
+@app.post("/api/documents/presign")
+def presign_document(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
+    try: invoice_id=int(p.get("invoice_id")); size=int(p.get("size_bytes",0))
+    except (ValueError,TypeError): raise HTTPException(400,"Choose an invoice and valid file size.")
+    if not db.scalar(select(Invoice.id).where(Invoice.id==invoice_id,Invoice.workspace_id==u.workspace_id)): raise HTTPException(404,"Invoice not found.")
+    filename=os.path.basename(str(p.get("filename","document"))).replace("\\","_")[:255]
+    content_type=str(p.get("content_type","application/octet-stream")).lower()[:120]
+    allowed={"application/pdf","image/jpeg","image/png","image/webp","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/msword","application/vnd.ms-excel","text/csv"}
+    if content_type not in allowed: raise HTTPException(415,"Allowed files: PDF, JPG, PNG, WEBP, DOC, DOCX, XLS, XLSX and CSV.")
+    if size<=0 or size>5*1024*1024*1024: raise HTTPException(413,"A single direct upload must be between 1 byte and 5 GB.")
+    key=f"workspaces/{u.workspace_id}/invoices/{invoice_id}/{uuid.uuid4().hex}-{filename}"
+    try:
+        url=storage_client().generate_presigned_url("put_object",Params={"Bucket":STORAGE_BUCKET,"Key":key,"ContentType":content_type},ExpiresIn=900)
+    except Exception: raise HTTPException(503,"Could not prepare secure document upload.")
+    d=Document(workspace_id=u.workspace_id,invoice_id=invoice_id,uploaded_by=u.id,object_key=key,filename=filename,content_type=content_type,size_bytes=size,scan_status="pending_upload")
+    db.add(d); db.commit()
+    return {"document_id":d.id,"upload_url":url,"headers":{"Content-Type":content_type},"expires_in":900}
+@app.post("/api/documents/{document_id}/complete")
+def complete_document(document_id:int,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    d=db.scalar(select(Document).where(Document.id==document_id,Document.workspace_id==u.workspace_id))
+    if not d: raise HTTPException(404,"Document not found.")
+    try:
+        head=storage_client().head_object(Bucket=STORAGE_BUCKET,Key=d.object_key)
+    except Exception: raise HTTPException(400,"Upload is not yet present in private storage.")
+    if int(head.get("ContentLength",0))!=d.size_bytes: raise HTTPException(400,"Uploaded file size does not match the declared size.")
+    d.scan_status="quarantined"; log(db,u,db.get(Invoice,d.invoice_id),"document_uploaded",f"{d.filename} uploaded; security scan required"); db.commit()
+    return {"ok":True,"scan_status":d.scan_status,"message":"Uploaded to private storage. File remains quarantined until ClamAV scanning is configured and passes."}
+@app.post("/api/documents/{document_id}/scan")
+def scan_document(document_id:int,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    d=db.scalar(select(Document).where(Document.id==document_id,Document.workspace_id==u.workspace_id))
+    if not d: raise HTTPException(404,"Document not found.")
+    host=os.environ.get("CLAMD_HOST","")
+    if not host: raise HTTPException(503,"ClamAV scanner is not connected. Document remains quarantined.")
+    try:
+        import clamd
+        client=clamd.ClamdNetworkSocket(host=host,port=int(os.environ.get("CLAMD_PORT","3310")),timeout=120)
+        obj=storage_client().get_object(Bucket=STORAGE_BUCKET,Key=d.object_key)
+        result=client.instream(obj["Body"])
+        status=(result.get("stream") or ("ERROR","No scan result"))[0]
+        if status=="OK": d.scan_status="clean"
+        elif status=="FOUND": d.scan_status="infected"
+        else: d.scan_status="quarantined"
+        log(db,u,db.get(Invoice,d.invoice_id),"document_scan",f"{d.filename}: {d.scan_status}"); db.commit()
+        return {"ok":True,"scan_status":d.scan_status}
+    except Exception: raise HTTPException(503,"ClamAV scan could not complete. Document remains quarantined.")
+@app.get("/api/documents/{document_id}/download")
+def download_document(document_id:int,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    d=db.scalar(select(Document).where(Document.id==document_id,Document.workspace_id==u.workspace_id))
+    if not d: raise HTTPException(404,"Document not found.")
+    if d.scan_status!="clean": raise HTTPException(423,"Document is quarantined until a clean ClamAV scan is recorded.")
+    url=storage_client().generate_presigned_url("get_object",Params={"Bucket":STORAGE_BUCKET,"Key":d.object_key},ExpiresIn=300)
+    return {"url":url,"expires_in":300}
+@app.delete("/api/documents/{document_id}")
+def delete_document(document_id:int,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    require_write(u)
+    d=db.scalar(select(Document).where(Document.id==document_id,Document.workspace_id==u.workspace_id))
+    if not d: raise HTTPException(404,"Document not found.")
+    storage_client().delete_object(Bucket=STORAGE_BUCKET,Key=d.object_key)
+    log(db,u,db.get(Invoice,d.invoice_id),"document_deleted",d.filename); db.delete(d); db.commit()
+    return {"ok":True}
 @app.get("/api/reports/export.csv")
 def export_report(u:User=Depends(current_user),db:Session=Depends(db_session)):
     rows=list(db.scalars(select(Invoice).where(Invoice.workspace_id==u.workspace_id).order_by(Invoice.buyer_name,Invoice.due_date)))
