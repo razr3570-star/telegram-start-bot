@@ -31,6 +31,10 @@ def test_workspace_invoice_payment_task_and_reports():
     assert draft.status_code==200 and draft.json()["sent"] is False
     assert "T-001" in draft.json()["subject"]
     assert "outstanding" in client.get("/api/reports/export.csv").text
+    docs=client.get("/api/documents?invoice_id="+str(inv.json()["id"])).json()
+    assert docs["documents"]==[]
+    presign=client.post("/api/documents/presign",headers=headers,json={"invoice_id":inv.json()["id"],"filename":"pod.pdf","content_type":"application/pdf","size_bytes":1024})
+    assert presign.status_code==503  # CI intentionally has no object-storage credentials
     other=TestClient(app,base_url="https://testserver")
     other_token=other.get("/api/csrf").json()["csrf"]
     other.post("/api/register",headers={"X-CSRF-Token":other_token},json={"name":"Other Owner","email":"other@example.test","password":"another-isolated-password","workspace":"Other Co"})
