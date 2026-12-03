@@ -268,7 +268,7 @@ def import_csv(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session
             notes=str(r.get("notes",""))[:3000]
             blocker=str(r.get("blocker","")).strip()[:80] or suggest_blocker(notes)
             status=str(r.get("status","Open")).strip()[:40] or "Open"
-            if status not in {"Open","In review","Needs evidence","Needs action","Follow-up ready","Paid","Closed"}: raise ValueError()
+            if status not in {"Open","In review","Needs evidence","Needs action","Follow-up ready","Partially paid","Paid","Closed"}: raise ValueError()
             db.add(Invoice(workspace_id=u.workspace_id,invoice_number=no,buyer_name=buyer,amount=amount,due_date=due,blocker=blocker,status=status,notes=notes,owner=str(r.get("owner",""))[:120])); added+=1
         except Exception: skipped+=1
     log(db,u,None,"csv_import",f"Imported {added}; skipped {skipped}")
@@ -445,11 +445,14 @@ def delete_document(document_id:int,u:User=Depends(current_user),db:Session=Depe
 @app.get("/api/reports/export.csv")
 def export_report(u:User=Depends(current_user),db:Session=Depends(db_session)):
     rows=list(db.scalars(select(Invoice).where(Invoice.workspace_id==u.workspace_id).order_by(Invoice.buyer_name,Invoice.due_date)))
+    def safe_cell(value):
+        text=str(value)
+        return "'" + text if text.startswith(("=","+","-","@","\t","\r")) else text
     out=io.StringIO(); writer=csv.writer(out)
     writer.writerow(["invoice_number","buyer_name","invoice_amount","received","outstanding","due_date","days_overdue","blocker","status","owner"])
     for i in rows:
         paid=db.scalar(select(func.coalesce(func.sum(Payment.amount),0)).where(Payment.workspace_id==u.workspace_id,Payment.invoice_id==i.id)) or Decimal("0")
-        writer.writerow([i.invoice_number,i.buyer_name,str(i.amount),str(paid),str(max(Decimal("0"),i.amount-paid)),i.due_date.isoformat(),max(0,(date.today()-i.due_date).days),i.blocker,i.status,i.owner])
+        writer.writerow([safe_cell(i.invoice_number),safe_cell(i.buyer_name),str(i.amount),str(paid),str(max(Decimal("0"),i.amount-paid)),i.due_date.isoformat(),max(0,(date.today()-i.due_date).days),safe_cell(i.blocker),safe_cell(i.status),safe_cell(i.owner)])
     from fastapi.responses import StreamingResponse
     return StreamingResponse(iter([out.getvalue()]),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=receivables-report.csv"})
 @app.get("/api/team")
