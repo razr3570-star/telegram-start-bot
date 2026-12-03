@@ -97,6 +97,17 @@ class Document(Base):
     scan_status:Mapped[str]=mapped_column(String(30),default="pending")
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
 
+class TeamInvitation(Base):
+    __tablename__="team_invitations"
+    id:Mapped[int]=mapped_column(Integer,primary_key=True)
+    workspace_id:Mapped[int]=mapped_column(ForeignKey("workspaces.id"),index=True)
+    email:Mapped[str]=mapped_column(String(254),index=True)
+    role:Mapped[str]=mapped_column(String(20),default="member")
+    token_hash:Mapped[str]=mapped_column(String(64),unique=True,index=True)
+    expires_at:Mapped[datetime]=mapped_column(DateTime(timezone=True))
+    created_by:Mapped[int]=mapped_column(ForeignKey("users.id"))
+    accepted_at:Mapped[Optional[datetime]]=mapped_column(DateTime(timezone=True),nullable=True)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
 class LoginAttempt(Base):
     __tablename__="login_attempts"
     id:Mapped[int]=mapped_column(Integer,primary_key=True)
@@ -505,6 +516,44 @@ def update_team_member(member_id:int,p:dict,u:User=Depends(current_user),db:Sess
     if member.role=="owner": raise HTTPException(400,"The workspace owner role cannot be changed here.")
     member.role=role; log(db,u,None,"team_role_updated",f"{member.email} set to {role}"); db.commit()
     return {"ok":True,"role":member.role}
+@app.post("/api/team/invitations")
+def create_team_invitation(p:dict,request:Request,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    if u.role!="owner": raise HTTPException(403,"Only the workspace owner can invite team members.")
+    email=str(p.get("email","")).strip().lower()
+    role=str(p.get("role","member"))
+    if len(email)>254 or "@" not in email: raise HTTPException(400,"Enter a valid business email.")
+    if role not in {"admin","member","viewer"}: raise HTTPException(400,"Choose admin, member or viewer.")
+    if db.scalar(select(User.id).where(User.email==email)): raise HTTPException(409,"This email already has an account. Ask them to sign in instead.")
+    db.query(TeamInvitation).filter(TeamInvitation.workspace_id==u.workspace_id,TeamInvitation.email==email,TeamInvitation.accepted_at.is_(None)).delete(synchronize_session=False)
+    token=secrets.token_urlsafe(32)
+    invite=TeamInvitation(workspace_id=u.workspace_id,email=email,role=role,token_hash=hashlib.sha256(token.encode()).hexdigest(),expires_at=datetime.now(timezone.utc)+timedelta(days=7),created_by=u.id)
+    db.add(invite); log(db,u,None,"team_invitation_created",f"Invitation prepared for {email} ({role})"); db.commit()
+    return {"ok":True,"email":email,"role":role,"invite_url":str(request.base_url).rstrip("/")+"/?invite="+token,"expires_at":invite.expires_at.isoformat(),"delivery":"manual_share"}
+@app.get("/api/team/invitations/preview/{token}")
+def preview_team_invitation(token:str,db:Session=Depends(db_session)):
+    token_hash=hashlib.sha256(token.encode()).hexdigest()
+    invite=db.scalar(select(TeamInvitation).where(TeamInvitation.token_hash==token_hash))
+    if not invite or invite.accepted_at or invite.expires_at.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(404,"Invitation is invalid or expired. Ask the workspace owner for a new link.")
+    workspace=db.get(Workspace,invite.workspace_id)
+    return {"workspace":workspace.name if workspace else "Workspace","email":invite.email,"role":invite.role,"expires_at":invite.expires_at.isoformat()}
+@app.post("/api/team/invitations/accept")
+def accept_team_invitation(p:dict,request:Request,db:Session=Depends(db_session)):
+    token=str(p.get("token", ""))
+    name=str(p.get("name", "")).strip()[:120]
+    email=str(p.get("email", "")).strip().lower()
+    password=str(p.get("password", ""))
+    invite=db.scalar(select(TeamInvitation).where(TeamInvitation.token_hash==hashlib.sha256(token.encode()).hexdigest()))
+    if not invite or invite.accepted_at or invite.expires_at.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(404,"Invitation is invalid or expired. Ask the workspace owner for a new link.")
+    if email!=invite.email: raise HTTPException(403,"Use the email address this invitation was issued to.")
+    if len(name)<2: raise HTTPException(400,"Enter your full name.")
+    if len(password)<12: raise HTTPException(400,"Use a password with at least 12 characters.")
+    if db.scalar(select(User.id).where(User.email==email)): raise HTTPException(409,"This email already has an account. Sign in instead.")
+    user=User(workspace_id=invite.workspace_id,email=email,full_name=name,password_hash=hash_password(password),role=invite.role)
+    db.add(user); db.flush(); invite.accepted_at=datetime.now(timezone.utc)
+    db.add(Activity(workspace_id=invite.workspace_id,invoice_id=None,user_id=user.id,event="team_invitation_accepted",detail=f"{email} joined as {invite.role}"))
+    db.commit(); request.session.clear(); request.session["uid"]=user.id
+    workspace=db.get(Workspace,invite.workspace_id)
+    return {"ok":True,"user":{"name":user.full_name,"email":user.email,"workspace":workspace.name if workspace else "Workspace"}}
 @app.post("/api/communications/draft")
 def communication_draft(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
     require_write(u)
