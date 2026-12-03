@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 import os
 os.environ.setdefault("DATABASE_URL","sqlite:////tmp/receivables-test.db")
 os.environ.setdefault("SECRET_KEY","test-only-secret-key-that-is-long-enough")
-from main import app
+from main import app, SessionLocal, User, hash_password
 
 def test_workspace_invoice_payment_task_and_reports():
     client=TestClient(app,base_url="https://testserver")
@@ -79,3 +79,22 @@ def test_csv_export_neutralizes_spreadsheet_formulas():
     exported=client.get("/api/reports/export.csv").text
     assert "'=1+1" in exported
     assert "'+SUM(1,1)" in exported
+
+ 
+def test_viewer_role_cannot_create_invoices():
+    owner=TestClient(app,base_url="https://testserver")
+    owner_token=owner.get("/api/csrf").json()["csrf"]
+    owner_headers={"X-CSRF-Token":owner_token}
+    reg=owner.post("/api/register",headers=owner_headers,json={"name":"Role Owner","email":"role-owner@example.test","password":"role-owner-long-password","workspace":"Role Co"})
+    assert reg.status_code==200,reg.text
+    with SessionLocal() as db:
+        workspace_user=db.query(User).filter(User.email=="role-owner@example.test").one()
+        viewer=User(workspace_id=workspace_user.workspace_id,email="role-viewer@example.test",full_name="Read Only",password_hash=hash_password("role-viewer-long-password"),role="viewer")
+        db.add(viewer)
+        db.commit()
+    client=TestClient(app,base_url="https://testserver")
+    token=client.get("/api/csrf").json()["csrf"]
+    login=client.post("/api/login",headers={"X-CSRF-Token":token},json={"email":"role-viewer@example.test","password":"role-viewer-long-password"})
+    assert login.status_code==200,login.text
+    denied=client.post("/api/invoices",headers={"X-CSRF-Token":token},json={"invoice_number":"VIEW-1","buyer_name":"Buyer","amount":"100","due_date":"2026-12-03"})
+    assert denied.status_code==403
