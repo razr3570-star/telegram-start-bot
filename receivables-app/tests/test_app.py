@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 import os
 os.environ.setdefault("DATABASE_URL","sqlite:////tmp/receivables-test.db")
 os.environ.setdefault("SECRET_KEY","test-only-secret-key-that-is-long-enough")
-from main import app, SessionLocal, User, LoginAttempt, hash_password
+from main import app, SessionLocal, User, LoginAttempt, hash_password, validate_document_signature
 
 def test_workspace_invoice_payment_task_and_reports():
     client=TestClient(app,base_url="https://testserver")
@@ -116,3 +116,15 @@ def test_login_rate_limit_is_persisted_in_database():
         db.commit()
     blocked=client.post("/api/login",headers=headers,json={"email":"rate-owner@example.test","password":"rate-owner-long-password"})
     assert blocked.status_code==429
+
+def test_document_signature_validation_rejects_mime_spoofing():
+    assert validate_document_signature("application/pdf", b"%PDF-1.7 sample")
+    assert validate_document_signature("image/png", bytes.fromhex("89504E470D0A1A0A") + b"data")
+    assert validate_document_signature("image/jpeg", bytes.fromhex("FFD8FF") + b"data")
+    assert validate_document_signature("image/webp", b"RIFFxxxxWEBPdata")
+    assert validate_document_signature("application/vnd.openxmlformats-officedocument.wordprocessingml.document", b"PK\\x03\\x04data")
+    assert validate_document_signature("text/csv", b"invoice,buyer,amount\\n1,Buyer,100")
+    assert not validate_document_signature("application/pdf", b"<html>not a PDF</html>")
+    assert not validate_document_signature("image/png", b"not an image")
+    assert not validate_document_signature("text/csv", b"binary\\x00payload")
+    assert not validate_document_signature("application/octet-stream", b"anything")
