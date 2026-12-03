@@ -128,3 +128,26 @@ def test_document_signature_validation_rejects_mime_spoofing():
     assert not validate_document_signature("image/png", b"not an image")
     assert not validate_document_signature("text/csv", b"binary\x00payload")
     assert not validate_document_signature("application/octet-stream", b"anything")
+
+def test_owner_can_create_single_use_invitation_and_member_can_accept():
+    from urllib.parse import urlparse, parse_qs
+    client=TestClient(app,base_url="https://testserver")
+    token=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    reg=client.post("/api/register",headers=headers,json={"name":"Invite Owner","email":"invite-owner@example.test","password":"invite-owner-long-password","workspace":"Invite Co"})
+    assert reg.status_code==200,reg.text
+    created=client.post("/api/team/invitations",headers=headers,json={"email":"new-member@example.test","role":"member"})
+    assert created.status_code==200,created.text
+    invite_token=parse_qs(urlparse(created.json()["invite_url"]).query)["invite"][0]
+    preview=client.get("/api/team/invitations/preview/"+invite_token)
+    assert preview.status_code==200
+    assert preview.json()["workspace"]=="Invite Co"
+    assert preview.json()["email"]=="new-member@example.test"
+    accepted=client.post("/api/team/invitations/accept",headers=headers,json={"token":invite_token,"name":"New Member","email":"new-member@example.test","password":"new-member-long-password"})
+    assert accepted.status_code==200,accepted.text
+    assert accepted.json()["user"]["workspace"]=="Invite Co"
+    with SessionLocal() as db:
+        member=db.query(User).filter(User.email=="new-member@example.test").one()
+        assert member.role=="member"
+    again=client.post("/api/team/invitations/accept",headers=headers,json={"token":invite_token,"name":"New Member","email":"new-member@example.test","password":"new-member-long-password"})
+    assert again.status_code==404
