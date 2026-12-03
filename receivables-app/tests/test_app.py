@@ -155,3 +155,15 @@ def test_owner_can_create_single_use_invitation_and_member_can_accept():
         assert member.role=="member"
     again=client.post("/api/team/invitations/accept",headers=headers,json={"token":invite_token,"name":"New Member","email":"new-member@example.test","password":"new-member-long-password"})
     assert again.status_code==404
+
+
+def test_password_length_is_bounded_for_authentication():
+    client=TestClient(app,base_url="https://testserver")
+    token=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    too_long="x"*129
+    rejected_register=client.post("/api/register",headers=headers,json={"name":"Long Password","email":"long-password@example.test","password":too_long})
+    assert rejected_register.status_code==400
+    assert "128" in rejected_register.json()["detail"]
+    rejected_login=client.post("/api/login",headers=headers,json={"email":"nobody@example.test","password":too_long})
+    assert rejected_login.status_code==400
