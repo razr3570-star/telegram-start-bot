@@ -377,6 +377,23 @@ def report_summary(u:User=Depends(current_user),db:Session=Depends(db_session)):
 STORAGE_ENDPOINT=os.environ.get("NEON_STORAGE_ENDPOINT","")
 STORAGE_REGION=os.environ.get("NEON_STORAGE_REGION","ap-southeast-1")
 STORAGE_BUCKET=os.environ.get("NEON_STORAGE_BUCKET","")
+def validate_document_signature(content_type:str, header:bytes)->bool:
+    """Reject obvious file-extension/MIME spoofing before a document can be scanned."""
+    signatures={
+        "application/pdf": lambda b:b.startswith(b"%PDF-"),
+        "image/jpeg": lambda b:b.startswith(bytes.fromhex("FFD8FF")),
+        "image/png": lambda b:b.startswith(bytes.fromhex("89504E470D0A1A0A")),
+        "image/webp": lambda b:len(b)>=12 and b[:4]==b"RIFF" and b[8:12]==b"WEBP",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": lambda b:b.startswith(b"PK\\x03\\x04"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": lambda b:b.startswith(b"PK\\x03\\x04"),
+        "application/msword": lambda b:b.startswith(bytes.fromhex("D0CF11E0A1B11AE1")),
+        "application/vnd.ms-excel": lambda b:b.startswith(bytes.fromhex("D0CF11E0A1B11AE1")),
+    }
+    if content_type=="text/csv":
+        return bool(header) and b"\\x00" not in header and not header.startswith(b"\\x7fELF")
+    check=signatures.get(content_type)
+    return bool(check and check(header))
+
 def storage_client():
     if not all([STORAGE_ENDPOINT,STORAGE_BUCKET,os.environ.get("NEON_STORAGE_ACCESS_KEY"),os.environ.get("NEON_STORAGE_SECRET_KEY")]):
         raise HTTPException(503,"Private document storage is not configured.")
@@ -411,11 +428,18 @@ def complete_document(document_id:int,u:User=Depends(current_user),db:Session=De
     d=db.scalar(select(Document).where(Document.id==document_id,Document.workspace_id==u.workspace_id))
     if not d: raise HTTPException(404,"Document not found.")
     try:
-        head=storage_client().head_object(Bucket=STORAGE_BUCKET,Key=d.object_key)
-    except Exception: raise HTTPException(400,"Upload is not yet present in private storage.")
-    if int(head.get("ContentLength",0))!=d.size_bytes: raise HTTPException(400,"Uploaded file size does not match the declared size.")
-    if str(head.get("ContentType","")).lower()!=d.content_type:
-        raise HTTPException(400,"Uploaded file content type does not match the declared type.")
+        client=storage_client()
+        head=client.head_object(Bucket=STORAGE_BUCKET,Key=d.object_key)
+        if int(head.get("ContentLength",0))!=d.size_bytes: raise HTTPException(400,"Uploaded file size does not match the declared size.")
+        if str(head.get("ContentType","")).lower()!=d.content_type:
+            raise HTTPException(400,"Uploaded file content type does not match the declared type.")
+        sample=client.get_object(Bucket=STORAGE_BUCKET,Key=d.object_key,Range="bytes=0-31")["Body"].read(32)
+    except HTTPException: raise
+    except Exception: raise HTTPException(400,"Upload is not yet present or readable in private storage.")
+    if not validate_document_signature(d.content_type,sample):
+        d.scan_status="rejected"
+        db.commit()
+        raise HTTPException(415,"The file contents do not match the declared file type. Upload rejected.")
     d.scan_status="quarantined"; log(db,u,db.get(Invoice,d.invoice_id),"document_uploaded",f"{d.filename} uploaded; security scan required"); db.commit()
     return {"ok":True,"scan_status":d.scan_status,"message":"Uploaded to private storage. File remains quarantined until ClamAV scanning is configured and passes."}
 @app.post("/api/documents/{document_id}/scan")
