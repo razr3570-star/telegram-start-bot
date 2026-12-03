@@ -425,6 +425,14 @@ def presign_document(p:dict,u:User=Depends(current_user),db:Session=Depends(db_s
     content_type=str(p.get("content_type") or mimetypes.guess_type(filename)[0] or "application/octet-stream").lower()[:120]
     allowed={"application/pdf","image/jpeg","image/png","image/webp","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/msword","application/vnd.ms-excel","text/csv"}
     if content_type not in allowed: raise HTTPException(415,"Allowed files: PDF, JPG, PNG, WEBP, DOC, DOCX, XLS, XLSX and CSV.")
+    extensions={
+        "application/pdf":(".pdf",),"image/jpeg":(".jpg",".jpeg"),"image/png":(".png",),"image/webp":(".webp",),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document":(".docx",),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":(".xlsx",),
+        "application/msword":(".doc",),"application/vnd.ms-excel":(".xls",),"text/csv":(".csv",),
+    }
+    if not filename.lower().endswith(extensions[content_type]):
+        raise HTTPException(415,"The filename extension does not match the declared file type.")
     if size<=0 or size>5*1024*1024*1024: raise HTTPException(413,"A single direct upload must be between 1 byte and 5 GB.")
     key=f"workspaces/{u.workspace_id}/invoices/{invoice_id}/{uuid.uuid4().hex}-{filename}"
     try:
