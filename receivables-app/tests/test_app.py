@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 import os
 os.environ.setdefault("DATABASE_URL","sqlite:////tmp/receivables-test.db")
 os.environ.setdefault("SECRET_KEY","test-only-secret-key-that-is-long-enough")
-from main import app, SessionLocal, User, hash_password
+from main import app, SessionLocal, User, LoginAttempt, hash_password
 
 def test_workspace_invoice_payment_task_and_reports():
     client=TestClient(app,base_url="https://testserver")
@@ -98,3 +98,21 @@ def test_viewer_role_cannot_create_invoices():
     assert login.status_code==200,login.text
     denied=client.post("/api/invoices",headers={"X-CSRF-Token":token},json={"invoice_number":"VIEW-1","buyer_name":"Buyer","amount":"100","due_date":"2026-12-03"})
     assert denied.status_code==403
+
+
+
+def test_login_rate_limit_is_persisted_in_database():
+    import hashlib
+    from datetime import datetime, timezone
+    client=TestClient(app,base_url="https://testserver")
+    token=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    reg=client.post("/api/register",headers=headers,json={"name":"Rate Owner","email":"rate-owner@example.test","password":"rate-owner-long-password","workspace":"Rate Co"})
+    assert reg.status_code==200,reg.text
+    subject=hashlib.sha256("testclient:rate-owner@example.test".encode("utf-8")).hexdigest()
+    with SessionLocal() as db:
+        for _ in range(10):
+            db.add(LoginAttempt(subject_hash=subject,attempted_at=datetime.now(timezone.utc)))
+        db.commit()
+    blocked=client.post("/api/login",headers=headers,json={"email":"rate-owner@example.test","password":"rate-owner-long-password"})
+    assert blocked.status_code==429
