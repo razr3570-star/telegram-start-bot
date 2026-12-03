@@ -5,7 +5,7 @@ Early-access B2B receivables workflow application for manufacturers, wholesalers
 ## Current application capabilities
 
 - Workspace registration and sign-in; workspace-scoped invoice, payment, task, activity and document records.
-- Scrypt password hashing, signed HTTP-only session cookie, CSRF double-submit token, security headers and basic in-memory login throttling.
+- Scrypt password hashing, signed HTTP-only session cookie, CSRF double-submit token, security headers and database-backed login throttling (10 failed attempts per 15-minute IP/email fingerprint window).
 - Invoice register with create/update/search, CSV import/export and rules-based blocker suggestions.
 - Browser-side invoice intake assistance. Extracted fields are suggestions and require human review.
 - Buyer portfolio, payment register, partial-payment allocation, reconciliation and portfolio reports.
@@ -22,12 +22,12 @@ This is an early-access application, **not an audited production finance platfor
 - ClamAV is optional and is not deployed/configured by the application deployment by default. Without `CLAMD_HOST`, files remain quarantined and cannot be downloaded.
 - The document scan path requires a reachable, secured ClamAV service. Do not expose an unauthenticated ClamAV TCP port to the public internet.
 - Presigned document uploads are direct-to-object-storage; file extension and declared MIME type are not proof of file contents. Malware scanning and additional file validation are required before use.
-- MFA, verified email, password reset/account recovery and invitation delivery are not implemented.
+- MFA, verified email, password reset/account recovery and invitation delivery are not implemented. Team access currently requires an owner to change a registered member's role; there is no invite-token or email-delivery flow.
 - Email/WhatsApp sending, accounting/bank integrations and automatic payment collection are not implemented. Communication endpoints only generate drafts.
-- Login throttling is in-memory and resets when the service restarts; it is not distributed rate limiting.
+- Login throttling is persisted in PostgreSQL and shared across app instances using the same database. It uses an IP/email fingerprint; production concurrency and abuse-resilience still need independent review.
 - Automated backup scheduling and a verified restore drill have not been completed. A snapshot alone is not a tested recovery plan.
 - No independent penetration test, formal privacy/legal contract package, compliance assessment or service-level commitment has been completed.
-- No subscription billing or customer self-service plan management is implemented.
+- The app UI uses in-app status notices and confirmation/input dialogs instead of browser alert/prompt dialogs. Billing and customer self-service plan management are intentionally out of scope for this work.
 - No live customer pilot or paid-customer validation is implied by the existence of the application.
 
 ## Required environment
