@@ -384,13 +384,13 @@ def validate_document_signature(content_type:str, header:bytes)->bool:
         "image/jpeg": lambda b:b.startswith(bytes.fromhex("FFD8FF")),
         "image/png": lambda b:b.startswith(bytes.fromhex("89504E470D0A1A0A")),
         "image/webp": lambda b:len(b)>=12 and b[:4]==b"RIFF" and b[8:12]==b"WEBP",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": lambda b:b.startswith(b"PK\\x03\\x04"),
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": lambda b:b.startswith(b"PK\\x03\\x04"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": lambda b:b.startswith(b"PK\x03\x04"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": lambda b:b.startswith(b"PK\x03\x04"),
         "application/msword": lambda b:b.startswith(bytes.fromhex("D0CF11E0A1B11AE1")),
         "application/vnd.ms-excel": lambda b:b.startswith(bytes.fromhex("D0CF11E0A1B11AE1")),
     }
     if content_type=="text/csv":
-        return bool(header) and b"\\x00" not in header and not header.startswith(b"\\x7fELF")
+        return bool(header) and b"\x00" not in header and not header.startswith(b"\x7fELF")
     check=signatures.get(content_type)
     return bool(check and check(header))
 
