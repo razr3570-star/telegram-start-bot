@@ -185,7 +185,7 @@ def register(payload:dict,request:Request,db:Session=Depends(db_session)):
     password=str(payload.get("password",""))
     workspace=str(payload.get("workspace","")).strip()[:160] or (name+" workspace")
     if len(name)<2 or "@" not in email or len(email)>254: raise HTTPException(400,"Enter a valid name and email.")
-    if len(password)<12: raise HTTPException(400,"Use a password with at least 12 characters.")
+    if len(password)<12 or len(password)>128: raise HTTPException(400,"Use a password between 12 and 128 characters.")
     if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,"An account with this email already exists.")
     w=Workspace(name=workspace); db.add(w); db.flush()
     u=User(workspace_id=w.id,email=email,full_name=name,password_hash=hash_password(password),role="owner")
@@ -195,6 +195,7 @@ def register(payload:dict,request:Request,db:Session=Depends(db_session)):
 @app.post("/api/login")
 def login(payload:dict,request:Request,db:Session=Depends(db_session)):
     email=str(payload.get("email","")).strip().lower()[:254]; password=str(payload.get("password",""))
+    if len(password)>128: raise HTTPException(400,"Password must be 128 characters or fewer.")
     ip=request.client.host if request.client else "unknown"
     # Persist a one-way identifier and attempt timestamps in Postgres so limits
     # survive process restarts and are shared by app instances.
@@ -554,7 +555,7 @@ def accept_team_invitation(p:dict,request:Request,db:Session=Depends(db_session)
     if not invite or invite.accepted_at or invite.expires_at.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(404,"Invitation is invalid or expired. Ask the workspace owner for a new link.")
     if email!=invite.email: raise HTTPException(403,"Use the email address this invitation was issued to.")
     if len(name)<2: raise HTTPException(400,"Enter your full name.")
-    if len(password)<12: raise HTTPException(400,"Use a password with at least 12 characters.")
+    if len(password)<12 or len(password)>128: raise HTTPException(400,"Use a password between 12 and 128 characters.")
     if db.scalar(select(User.id).where(User.email==email)): raise HTTPException(409,"This email already has an account. Sign in instead.")
     user=User(workspace_id=invite.workspace_id,email=email,full_name=name,password_hash=hash_password(password),role=invite.role)
     db.add(user); db.flush(); invite.accepted_at=datetime.now(timezone.utc)
