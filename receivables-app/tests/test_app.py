@@ -98,6 +98,8 @@ def test_viewer_role_cannot_create_invoices():
     assert login.status_code==200,login.text
     denied=client.post("/api/invoices",headers={"X-CSRF-Token":token},json={"invoice_number":"VIEW-1","buyer_name":"Buyer","amount":"100","due_date":"2026-12-03"})
     assert denied.status_code==403
+    denied_invite=client.post("/api/team/invitations",headers={"X-CSRF-Token":token},json={"email":"unauthorized@example.test","role":"member"})
+    assert denied_invite.status_code==403
 
 
 
