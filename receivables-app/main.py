@@ -97,6 +97,12 @@ class Document(Base):
     scan_status:Mapped[str]=mapped_column(String(30),default="pending")
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
 
+class LoginAttempt(Base):
+    __tablename__="login_attempts"
+    id:Mapped[int]=mapped_column(Integer,primary_key=True)
+    subject_hash:Mapped[str]=mapped_column(String(64),index=True)
+    attempted_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),index=True,default=lambda:datetime.now(timezone.utc))
+
 Base.metadata.create_all(engine)
 app=FastAPI(title="Receivables Resolution Desk",docs_url=None,redoc_url=None)
 app.add_middleware(SessionMiddleware,secret_key=SECRET_KEY,session_cookie="rrd_session",max_age=60*60*12,same_site="lax",https_only=True)
@@ -175,20 +181,26 @@ def register(payload:dict,request:Request,db:Session=Depends(db_session)):
     db.add(u); db.flush(); log(db,u,None,"workspace_created","New workspace created")
     db.commit(); request.session.clear(); request.session["uid"]=u.id
     return {"ok":True,"user":{"name":u.full_name,"email":u.email,"workspace":w.name}}
-login_attempts={}
 @app.post("/api/login")
 def login(payload:dict,request:Request,db:Session=Depends(db_session)):
-    email=str(payload.get("email","")).strip().lower(); password=str(payload.get("password",""))
+    email=str(payload.get("email","")).strip().lower()[:254]; password=str(payload.get("password",""))
     ip=request.client.host if request.client else "unknown"
-    key=ip+":"+email
+    # Persist a one-way identifier and attempt timestamps in Postgres so limits
+    # survive process restarts and are shared by app instances.
+    subject_hash=hashlib.sha256((ip+":"+email).encode("utf-8")).hexdigest()
     now=datetime.now(timezone.utc)
-    recent=[t for t in login_attempts.get(key,[]) if (now-t).total_seconds()<900]
-    if len(recent)>=10: raise HTTPException(429,"Too many sign-in attempts. Try again in 15 minutes.")
+    cutoff=now-timedelta(minutes=15)
+    db.query(LoginAttempt).filter(LoginAttempt.attempted_at<cutoff).delete(synchronize_session=False)
+    attempts=db.scalar(select(func.count(LoginAttempt.id)).where(LoginAttempt.subject_hash==subject_hash,LoginAttempt.attempted_at>=cutoff)) or 0
+    if attempts>=10:
+        db.commit()
+        raise HTTPException(429,"Too many sign-in attempts. Try again in 15 minutes.")
     u=db.scalar(select(User).where(User.email==email))
     if not u or not verify_password(password,u.password_hash):
-        recent.append(now); login_attempts[key]=recent
+        db.add(LoginAttempt(subject_hash=subject_hash,attempted_at=now))
+        db.commit()
         raise HTTPException(401,"Email or password is incorrect.")
-    login_attempts.pop(key,None)
+    db.query(LoginAttempt).filter(LoginAttempt.subject_hash==subject_hash).delete(synchronize_session=False)
     request.session.clear(); request.session["uid"]=u.id
     log(db,u,None,"signed_in","Successful sign-in"); db.commit()
     return {"ok":True,"user":{"name":u.full_name,"email":u.email}}
