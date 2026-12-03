@@ -21,8 +21,8 @@ This is an early-access application, **not an audited production finance platfor
 
 - ClamAV is optional and is not deployed/configured by the application deployment by default. Without `CLAMD_HOST`, files remain quarantined and cannot be downloaded.
 - The document scan path requires a reachable, secured ClamAV service. Do not expose an unauthenticated ClamAV TCP port to the public internet.
-- Presigned document uploads are direct-to-object-storage; file extension and declared MIME type are not proof of file contents. Malware scanning and additional file validation are required before use.
-- MFA, verified email, password reset/account recovery and invitation delivery are not implemented. Team access currently requires an owner to change a registered member's role; there is no invite-token or email-delivery flow.
+- Presigned document uploads are direct-to-object-storage. The completion step checks file signatures against the declared MIME type for supported formats, but this does not replace malware scanning, content-disarm/reconstruction, or deeper file validation.
+- MFA, verified email and password reset/account recovery are not implemented. Owners can create expiring single-use invitation links and share them manually; automated email delivery is not connected.
 - Email/WhatsApp sending, accounting/bank integrations and automatic payment collection are not implemented. Communication endpoints only generate drafts.
 - Login throttling is persisted in PostgreSQL and shared across app instances using the same database. It uses an IP/email fingerprint; production concurrency and abuse-resilience still need independent review.
 - Automated backup scheduling and a verified restore drill have not been completed. A snapshot alone is not a tested recovery plan.
