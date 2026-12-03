@@ -5,7 +5,7 @@ Early-access B2B receivables workflow application for manufacturers, wholesalers
 ## Current application capabilities
 
 - Workspace registration and sign-in; workspace-scoped invoice, payment, task, activity and document records.
-- Scrypt password hashing, signed HTTP-only session cookie, CSRF double-submit token, security headers and database-backed login throttling (10 failed attempts per 15-minute IP/email fingerprint window).
+- Scrypt password hashing (12–128 character passwords), signed HTTP-only session cookie, CSRF double-submit token, security headers and database-backed login throttling (10 failed attempts per 15-minute IP/email fingerprint window).
 - Invoice register with create/update/search, CSV import/export and rules-based blocker suggestions.
 - Browser-side invoice intake assistance. Extracted fields are suggestions and require human review.
 - Buyer portfolio, payment register, partial-payment allocation, reconciliation and portfolio reports.
