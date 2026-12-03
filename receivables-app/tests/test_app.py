@@ -33,6 +33,8 @@ def test_workspace_invoice_payment_task_and_reports():
     assert "outstanding" in client.get("/api/reports/export.csv").text
     docs=client.get("/api/documents?invoice_id="+str(inv.json()["id"])).json()
     assert docs["documents"]==[]
+    spoofed=client.post("/api/documents/presign",headers=headers,json={"invoice_id":inv.json()["id"],"filename":"payload.exe","content_type":"application/pdf","size_bytes":1024})
+    assert spoofed.status_code==415
     presign=client.post("/api/documents/presign",headers=headers,json={"invoice_id":inv.json()["id"],"filename":"pod.pdf","content_type":"application/pdf","size_bytes":1024})
     assert presign.status_code==503  # CI intentionally has no object-storage credentials
     other=TestClient(app,base_url="https://testserver")
