@@ -66,3 +66,16 @@ def test_document_listing_checks_invoice_ownership_and_draft_type():
     assert missing.status_code==404
     invalid=client.post("/api/communications/draft",headers=headers,json={"purpose":"send_money_now"})
     assert invalid.status_code==400
+
+ 
+def test_csv_export_neutralizes_spreadsheet_formulas():
+    client=TestClient(app,base_url="https://testserver")
+    token=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    reg=client.post("/api/register",headers=headers,json={"name":"CSV Owner","email":"csv-owner@example.test","password":"csv-owner-long-password","workspace":"CSV Co"})
+    assert reg.status_code==200,reg.text
+    inv=client.post("/api/invoices",headers=headers,json={"invoice_number":"=1+1","buyer_name":"+SUM(1,1)","amount":"100","due_date":"2026-12-01"})
+    assert inv.status_code==200,inv.text
+    exported=client.get("/api/reports/export.csv").text
+    assert "'=1+1" in exported
+    assert "'+SUM(1,1)" in exported
