@@ -282,7 +282,7 @@ def health(db:Session=Depends(db_session)):
             scanner_ready=bool(clamd.ClamdNetworkSocket(host=scanner_host,port=int(os.environ.get("CLAMD_PORT","3310")),timeout=3).ping())
         except Exception:
             scanner_ready=False
-    ai_ready=bool(os.environ.get("NEON_AI_GATEWAY_TOKEN") or os.environ.get("OPENAI_API_KEY"))
+    ai_ready=bool(os.environ.get("OPENAI_API_KEY") or (os.environ.get("NEON_AI_GATEWAY_TOKEN") and os.environ.get("NEON_AI_GATEWAY_BASE_URL")))
     return {"status":"ok" if storage_ready and scanner_ready else "degraded","database":"connected","private_storage_configured":storage_ready,"malware_scanner_configured":scanner_ready,"email_delivery_configured":email_delivery_configured(),"email_verification_required":email_verification_required(),"ai_analysis_configured":ai_ready,"automated_backups_configured":False,"customer_readiness":"not_certified"}
 @app.get("/api/csrf")
 def csrf(request:Request):
@@ -958,6 +958,8 @@ def ai_portfolio_analysis(u:User=Depends(current_user),db:Session=Depends(db_ses
     aggregate={"invoice_count":len(invoices),"open_invoice_count":len(open_rows),"outstanding_total":round(sum(float(b) for _,b,_ in open_rows),2),"overdue_invoice_count":sum(1 for _,_,days in open_rows if days>0),"overdue_outstanding":round(sum(float(b) for _,b,days in open_rows if days>0),2),"blocker_distribution":blocker_counts,"unassigned_open_invoices":sum(1 for i,_,_ in open_rows if not (i.owner or "").strip()),"tasks_total":task_total,"tasks_completed":task_done}
     payload={"model":os.environ.get("OPENAI_MODEL","gpt-4o-mini"),"temperature":0.2,"messages":[{"role":"system","content":"You are an accounts-receivable operations analyst. Analyze only the aggregate metrics supplied. Give 4-6 concise, prioritized observations and practical next steps. Do not invent causes, predict payment, promise recovery, or provide legal/credit decisions. Clearly distinguish observed facts from hypotheses. No customer names or invoice-level details are supplied."},{"role":"user","content":"Review this anonymized receivables portfolio summary and return a concise operational review:\n"+json.dumps(aggregate,ensure_ascii=False)}]}
     gateway_base=os.environ.get("OPENAI_BASE_URL","").strip().rstrip("/") or os.environ.get("NEON_AI_GATEWAY_BASE_URL","").strip().rstrip("/")
+    if not gateway_base and os.environ.get("NEON_AI_GATEWAY_TOKEN"):
+        raise HTTPException(503,"NEON_AI_GATEWAY_BASE_URL is required when using a Neon AI Gateway credential.")
     if not gateway_base: gateway_base="https://api.openai.com/v1"
     if not gateway_base.endswith("/v1"): gateway_base+="/v1"
     req=urllib.request.Request(gateway_base+"/chat/completions",data=json.dumps(payload).encode("utf-8"),headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"},method="POST")
