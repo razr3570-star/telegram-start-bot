@@ -274,8 +274,16 @@ def home(): return open("static/index.html",encoding="utf-8").read()
 def health(db:Session=Depends(db_session)):
     db.execute(select(1))
     storage_ready=bool(STORAGE_ENDPOINT and STORAGE_BUCKET and os.environ.get("NEON_STORAGE_ACCESS_KEY") and os.environ.get("NEON_STORAGE_SECRET_KEY"))
-    scanner_ready=bool(os.environ.get("CLAMD_HOST"))
-    return {"status":"ok" if storage_ready and scanner_ready else "degraded","database":"connected","private_storage_configured":storage_ready,"malware_scanner_configured":scanner_ready,"email_delivery_configured":email_delivery_configured(),"ai_analysis_configured":bool(os.environ.get("OPENAI_API_KEY")),"automated_backups_configured":False,"customer_readiness":"not_certified"}
+    scanner_ready=False
+    scanner_host=os.environ.get("CLAMD_HOST","")
+    if scanner_host:
+        try:
+            import clamd
+            scanner_ready=bool(clamd.ClamdNetworkSocket(host=scanner_host,port=int(os.environ.get("CLAMD_PORT","3310")),timeout=3).ping())
+        except Exception:
+            scanner_ready=False
+    ai_ready=bool(os.environ.get("NEON_AI_GATEWAY_TOKEN") or os.environ.get("OPENAI_API_KEY"))
+    return {"status":"ok" if storage_ready and scanner_ready else "degraded","database":"connected","private_storage_configured":storage_ready,"malware_scanner_configured":scanner_ready,"email_delivery_configured":email_delivery_configured(),"email_verification_required":email_verification_required(),"ai_analysis_configured":ai_ready,"automated_backups_configured":False,"customer_readiness":"not_certified"}
 @app.get("/api/csrf")
 def csrf(request:Request):
     token=request.cookies.get("rrd_csrf")
