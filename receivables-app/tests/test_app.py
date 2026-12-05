@@ -338,7 +338,7 @@ def test_large_document_metadata_supports_files_above_two_gibibytes(monkeypatch)
     assert reg.status_code==200,reg.text
     invoice=client.post("/api/invoices",headers=headers,json={"invoice_number":"LARGE-1","buyer_name":"Buyer","amount":"1000","due_date":"2026-12-20"})
     assert invoice.status_code==200,invoice.text
-    size=3*1024*1024*1024
+    size=5*1024*1024*1024
     response=client.post("/api/documents/presign",headers=headers,json={"invoice_id":invoice.json()["id"],"filename":"large.pdf","content_type":"application/pdf","size_bytes":size})
     assert response.status_code==200,response.text
     with SessionLocal() as db:
