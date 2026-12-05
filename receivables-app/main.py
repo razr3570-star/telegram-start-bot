@@ -138,7 +138,7 @@ def db_session():
     try: yield db
     finally: db.close()
 def valid_email(value:str)->bool:
-    return bool(re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+",value or ""))
+    return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",value or ""))
 def hash_password(password:str)->str:
     salt=secrets.token_bytes(16)
     derived=hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
