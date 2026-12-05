@@ -39,6 +39,7 @@ class User(Base):
     mfa_recovery_hashes:Mapped[Optional[str]]=mapped_column(Text,nullable=True)
     mfa_enabled:Mapped[bool]=mapped_column(Boolean,default=False,nullable=False)
     session_version:Mapped[int]=mapped_column(Integer,default=0,nullable=False)
+    email_verified:Mapped[bool]=mapped_column(Boolean,default=True,nullable=False)
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
 class Invoice(Base):
     __tablename__="invoices"
@@ -130,11 +131,20 @@ class PasswordResetToken(Base):
     used_at:Mapped[Optional[datetime]]=mapped_column(DateTime(timezone=True),nullable=True)
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
 
+class EmailVerificationToken(Base):
+    __tablename__="email_verification_tokens"
+    id:Mapped[int]=mapped_column(Integer,primary_key=True)
+    user_id:Mapped[int]=mapped_column(ForeignKey("users.id"),index=True)
+    token_hash:Mapped[str]=mapped_column(String(64),unique=True,index=True)
+    expires_at:Mapped[datetime]=mapped_column(DateTime(timezone=True))
+    used_at:Mapped[Optional[datetime]]=mapped_column(DateTime(timezone=True),nullable=True)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
+
 Base.metadata.create_all(engine)
 # Safe additive migration for existing production databases.
 with engine.begin() as conn:
     user_columns={c["name"] for c in inspect(conn).get_columns("users")}
-    additions={"mfa_secret":"VARCHAR(64)","mfa_pending_secret":"VARCHAR(64)","mfa_recovery_hashes":"TEXT","mfa_enabled":"BOOLEAN NOT NULL DEFAULT FALSE","session_version":"INTEGER NOT NULL DEFAULT 0"}
+    additions={"mfa_secret":"VARCHAR(64)","mfa_pending_secret":"VARCHAR(64)","mfa_recovery_hashes":"TEXT","mfa_enabled":"BOOLEAN NOT NULL DEFAULT FALSE","session_version":"INTEGER NOT NULL DEFAULT 0","email_verified":"BOOLEAN NOT NULL DEFAULT TRUE"}
     for column,ddl in additions.items():
         if column not in user_columns:
             conn.execute(text(f"ALTER TABLE users ADD COLUMN {column} {ddl}"))
@@ -229,6 +239,15 @@ def send_transactional_email(to_email:str,subject:str,body:str)->None:
 
 def utc_datetime(value:datetime)->datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+def email_verification_required()->bool:
+    return os.environ.get("REQUIRE_EMAIL_VERIFICATION","true").lower() not in {"0","false","no","off"}
+def prepare_email_verification(user:User,request:Request,db:Session):
+    raw=secrets.token_urlsafe(40)
+    now=datetime.now(timezone.utc)
+    row=EmailVerificationToken(user_id=user.id,token_hash=hashlib.sha256(raw.encode()).hexdigest(),expires_at=now+timedelta(hours=24))
+    db.add(row)
+    base=os.environ.get("PUBLIC_APP_URL",str(request.base_url).rstrip("/")).rstrip("/")
+    return row,base+"/?verify="+raw
 def current_user(request:Request,db:Session=Depends(db_session))->User:
     uid=request.session.get("uid")
     if not uid: raise HTTPException(401,"Please sign in to continue.")
@@ -273,10 +292,23 @@ def register(payload:dict,request:Request,db:Session=Depends(db_session)):
     if len(name)<2 or len(email)>254 or not valid_email(email): raise HTTPException(400,"Enter a valid name and email.")
     if len(password)<12 or len(password)>128: raise HTTPException(400,"Use a password between 12 and 128 characters.")
     if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,"An account with this email already exists.")
+    verify_email=email_verification_required()
+    if verify_email and not email_delivery_configured():
+        raise HTTPException(503,"Email verification is required for new workspaces, but SMTP is not configured. Connect a verified sender before accepting new registrations.")
     w=Workspace(name=workspace); db.add(w); db.flush()
-    u=User(workspace_id=w.id,email=email,full_name=name,password_hash=hash_password(password),role="owner")
+    u=User(workspace_id=w.id,email=email,full_name=name,password_hash=hash_password(password),role="owner",email_verified=not verify_email)
     db.add(u); db.flush(); log(db,u,None,"workspace_created","New workspace created")
-    db.commit(); request.session.clear(); request.session["uid"]=u.id; request.session["sv"]=u.session_version
+    verification=None
+    if verify_email: verification=prepare_email_verification(u,request,db)
+    db.commit()
+    if verify_email:
+        try:
+            send_transactional_email(email,"Verify your INVOSIGHT email address",f"Welcome to INVOSIGHT. Verify your email within 24 hours to activate your workspace.\n\n{verification[1]}\n\nIf you did not create this account, ignore this email.")
+        except Exception:
+            verification[0].used_at=datetime.now(timezone.utc); db.commit()
+            raise HTTPException(503,"Your workspace was created but verification email could not be delivered. Fix SMTP and request a new verification email.")
+        return {"ok":True,"verification_required":True,"message":"Workspace created. Check your inbox for the 24-hour email verification link before signing in."}
+    request.session.clear(); request.session["uid"]=u.id; request.session["sv"]=u.session_version
     return {"ok":True,"user":{"name":u.full_name,"email":u.email,"workspace":w.name}}
 @app.post("/api/login")
 def login(payload:dict,request:Request,db:Session=Depends(db_session)):
@@ -294,6 +326,8 @@ def login(payload:dict,request:Request,db:Session=Depends(db_session)):
     if not u or not verify_password(password,u.password_hash):
         db.add(LoginAttempt(subject_hash=subject_hash,attempted_at=now)); db.commit()
         raise HTTPException(401,"Email or password is incorrect.")
+    if not u.email_verified:
+        raise HTTPException(403,"Please verify your email address before signing in. Use the resend verification email option.")
     if u.mfa_enabled:
         supplied_code=str(payload.get("totp","")).strip()
         if not verify_totp(u.mfa_secret or "",supplied_code) and not consume_mfa_recovery_code(u,supplied_code):
@@ -303,6 +337,47 @@ def login(payload:dict,request:Request,db:Session=Depends(db_session)):
     request.session.clear(); request.session["uid"]=u.id; request.session["sv"]=u.session_version
     log(db,u,None,"signed_in","Successful sign-in"); db.commit()
     return {"ok":True,"user":{"name":u.full_name,"email":u.email}}
+@app.post("/api/auth/email-verification/confirm")
+def email_verification_confirm(p:dict,db:Session=Depends(db_session)):
+    raw=str(p.get("token",""))
+    token_hash=hashlib.sha256(raw.encode()).hexdigest()
+    row=db.scalar(select(EmailVerificationToken).where(EmailVerificationToken.token_hash==token_hash,EmailVerificationToken.used_at.is_(None)))
+    now=datetime.now(timezone.utc)
+    if not row or utc_datetime(row.expires_at)<now: raise HTTPException(400,"This verification link is invalid or expired. Request a new one.")
+    user=db.get(User,row.user_id)
+    if not user: raise HTTPException(400,"This verification link is invalid or expired. Request a new one.")
+    user.email_verified=True
+    for other in db.scalars(select(EmailVerificationToken).where(EmailVerificationToken.user_id==user.id,EmailVerificationToken.used_at.is_(None))):
+        other.used_at=now
+    db.add(Activity(workspace_id=user.workspace_id,invoice_id=None,user_id=user.id,event="email_verified",detail="Email address verified"))
+    db.commit()
+    return {"ok":True,"message":"Email verified successfully. You can now sign in."}
+
+@app.post("/api/auth/email-verification/resend")
+def email_verification_resend(p:dict,request:Request,db:Session=Depends(db_session)):
+    email=str(p.get("email","")).strip().lower()[:254]
+    if not valid_email(email): raise HTTPException(400,"Enter a valid business email address.")
+    if not email_delivery_configured(): raise HTTPException(503,"Email delivery is not configured. Connect SMTP before resending verification.")
+    ip=request.client.host if request.client else "unknown"
+    subject_hash=hashlib.sha256(("email-verify:"+ip+":"+email).encode("utf-8")).hexdigest()
+    now=datetime.now(timezone.utc); cutoff=now-timedelta(hours=1)
+    attempts=db.scalar(select(func.count(LoginAttempt.id)).where(LoginAttempt.subject_hash==subject_hash,LoginAttempt.attempted_at>=cutoff)) or 0
+    if attempts>=3: raise HTTPException(429,"Too many verification requests. Try again later.")
+    db.add(LoginAttempt(subject_hash=subject_hash,attempted_at=now))
+    user=db.scalar(select(User).where(User.email==email))
+    if user and not user.email_verified:
+        for old in db.scalars(select(EmailVerificationToken).where(EmailVerificationToken.user_id==user.id,EmailVerificationToken.used_at.is_(None))):
+            old.used_at=now
+        row,link=prepare_email_verification(user,request,db)
+        db.commit()
+        try: send_transactional_email(email,"Verify your INVOSIGHT email address",f"Use this link within 24 hours to verify your email address.\n\n{link}\n\nIf you did not request this, ignore this email.")
+        except Exception:
+            row.used_at=now; db.commit()
+            raise HTTPException(503,"Verification email could not be delivered. Check the SMTP configuration.")
+    else:
+        db.commit()
+    return {"ok":True,"message":"If the address belongs to an unverified account, a new verification link has been sent."}
+
 @app.post("/api/auth/password-reset/request")
 def password_reset_request(p:dict,request:Request,db:Session=Depends(db_session)):
     email=str(p.get("email","")).strip().lower()[:254]
@@ -756,11 +831,22 @@ def accept_team_invitation(p:dict,request:Request,db:Session=Depends(db_session)
     if len(name)<2: raise HTTPException(400,"Enter your full name.")
     if len(password)<12 or len(password)>128: raise HTTPException(400,"Use a password between 12 and 128 characters.")
     if db.scalar(select(User.id).where(User.email==email)): raise HTTPException(409,"This email already has an account. Sign in instead.")
-    user=User(workspace_id=invite.workspace_id,email=email,full_name=name,password_hash=hash_password(password),role=invite.role)
+    verify_email=email_verification_required()
+    if verify_email and not email_delivery_configured():
+        raise HTTPException(503,"Email verification is required before joining a workspace. SMTP must be configured first.")
+    user=User(workspace_id=invite.workspace_id,email=email,full_name=name,password_hash=hash_password(password),role=invite.role,email_verified=not verify_email)
     db.add(user); db.flush(); invite.accepted_at=datetime.now(timezone.utc)
     db.add(Activity(workspace_id=invite.workspace_id,invoice_id=None,user_id=user.id,event="team_invitation_accepted",detail=f"{email} joined as {invite.role}"))
-    db.commit(); request.session.clear(); request.session["uid"]=user.id; request.session["sv"]=user.session_version
+    verification=prepare_email_verification(user,request,db) if verify_email else None
+    db.commit()
     workspace=db.get(Workspace,invite.workspace_id)
+    if verify_email:
+        try: send_transactional_email(email,"Verify your INVOSIGHT email address",f"You have joined {workspace.name if workspace else 'an INVOSIGHT workspace'}. Verify your email within 24 hours to activate your account.\n\n{verification[1]}\n\nIf you did not expect this, contact the workspace owner.")
+        except Exception:
+            verification[0].used_at=datetime.now(timezone.utc); db.commit()
+            raise HTTPException(503,"Your invitation was accepted, but the verification email could not be delivered. Fix SMTP and resend verification.")
+        return {"ok":True,"verification_required":True,"message":"Invitation accepted. Check your inbox for the email verification link, then sign in."}
+    request.session.clear(); request.session["uid"]=user.id; request.session["sv"]=user.session_version
     return {"ok":True,"user":{"name":user.full_name,"email":user.email,"workspace":workspace.name if workspace else "Workspace"}}
 @app.post("/api/communications/draft")
 def communication_draft(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
