@@ -2,6 +2,11 @@
 
 Early-access B2B receivables workflow application for manufacturers, wholesalers, distributors and suppliers.
 
+## Customer and legal documents
+
+- `CUSTOMER_QUICK_START.md` — customer-facing setup and operating guide.
+- `PRIVACY_POLICY_DRAFT.md` and `TERMS_OF_SERVICE_DRAFT.md` — working drafts only; they contain placeholders and are **not approved for customer use** until the operator fills in the legal entity/contact details and obtains legal review.
+
 ## Current application capabilities
 
 - Workspace registration and sign-in; workspace-scoped invoice, payment, task, activity and document records.
