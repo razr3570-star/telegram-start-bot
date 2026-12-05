@@ -194,6 +194,8 @@ def test_resolution_priorities_are_workspace_scoped_and_explainable():
     assert data["items"][0]["priority_score"]>data["items"][1]["priority_score"]
     assert "90" not in data["items"][0]["recommended_next_action"]
     assert data["items"][0]["reasons"]
+    assert set(data["items"][0]["priority_components"])=={"overdue","blocker","amount","unassigned_owner","no_active_task"}
+    assert sum(data["items"][0]["priority_components"].values())==data["items"][0]["priority_score"]
     assert "not AI predictions" in data["scoring_note"]
     assert client.get("/api/resolution/priorities?limit=1000").json()["items"]
     other=TestClient(app,base_url="https://testserver")
