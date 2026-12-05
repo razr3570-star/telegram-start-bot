@@ -1,4 +1,4 @@
-import os, csv, io, secrets, hashlib, hmac, uuid, mimetypes, socket
+import os, csv, io, secrets, hashlib, hmac, uuid, mimetypes, socket, re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Optional
@@ -137,6 +137,8 @@ def db_session():
     db=SessionLocal()
     try: yield db
     finally: db.close()
+def valid_email(value:str)->bool:
+    return bool(re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+",value or ""))
 def hash_password(password:str)->str:
     salt=secrets.token_bytes(16)
     derived=hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
@@ -184,7 +186,7 @@ def register(payload:dict,request:Request,db:Session=Depends(db_session)):
     email=str(payload.get("email","")).strip().lower()
     password=str(payload.get("password",""))
     workspace=str(payload.get("workspace","")).strip()[:160] or (name+" workspace")
-    if len(name)<2 or "@" not in email or len(email)>254: raise HTTPException(400,"Enter a valid name and email.")
+    if len(name)<2 or len(email)>254 or not valid_email(email): raise HTTPException(400,"Enter a valid name and email.")
     if len(password)<12 or len(password)>128: raise HTTPException(400,"Use a password between 12 and 128 characters.")
     if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,"An account with this email already exists.")
     w=Workspace(name=workspace); db.add(w); db.flush()
@@ -530,7 +532,7 @@ def create_team_invitation(p:dict,request:Request,u:User=Depends(current_user),d
     if u.role!="owner": raise HTTPException(403,"Only the workspace owner can invite team members.")
     email=str(p.get("email","")).strip().lower()
     role=str(p.get("role","member"))
-    if len(email)>254 or "@" not in email: raise HTTPException(400,"Enter a valid business email.")
+    if len(email)>254 or not valid_email(email): raise HTTPException(400,"Enter a valid business email.")
     if role not in {"admin","member","viewer"}: raise HTTPException(400,"Choose admin, member or viewer.")
     if db.scalar(select(User.id).where(User.email==email)): raise HTTPException(409,"This email already has an account. Ask them to sign in instead.")
     db.query(TeamInvitation).filter(TeamInvitation.workspace_id==u.workspace_id,TeamInvitation.email==email,TeamInvitation.accepted_at.is_(None)).delete(synchronize_session=False)
@@ -551,7 +553,7 @@ def accept_team_invitation(p:dict,request:Request,db:Session=Depends(db_session)
     name=str(p.get("name", "")).strip()[:120]
     email=str(p.get("email", "")).strip().lower()
     password=str(p.get("password", ""))
-    invite=db.scalar(select(TeamInvitation).where(TeamInvitation.token_hash==hashlib.sha256(token.encode()).hexdigest()))
+    invite=db.scalar(select(TeamInvitation).where(TeamInvitation.token_hash==hashlib.sha256(token.encode()).hexdigest()).with_for_update())
     if not invite or invite.accepted_at or invite.expires_at.replace(tzinfo=timezone.utc)<datetime.now(timezone.utc): raise HTTPException(404,"Invitation is invalid or expired. Ask the workspace owner for a new link.")
     if email!=invite.email: raise HTTPException(403,"Use the email address this invitation was issued to.")
     if len(name)<2: raise HTTPException(400,"Enter your full name.")
