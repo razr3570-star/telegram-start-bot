@@ -70,6 +70,24 @@ DATABASE_URL=sqlite:////tmp/receivables-test.db SECRET_KEY=test-only-secret-key-
 
 GitHub Actions also checks Python compilation, browser JavaScript syntax and core API workflows on changes to `receivables-app/**`.
 
+## Rollback and recovery runbook
+
+### Application rollback
+
+1. Pause further releases and record the current live deployment and commit.
+2. In the Render service Deploys page, select the last known-good deployment and use Render's rollback action.
+3. Verify `/health`, sign-in, workspace dashboard, invoice reads and writes, and document quarantine behaviour.
+4. Do not assume an application rollback reverses database schema changes. Check schema compatibility before restoring traffic.
+
+### Database recovery
+
+1. Identify the required recovery point and preserve the current production branch.
+2. Restore the selected Neon snapshot into a new branch, not directly over production.
+3. Validate schema, row counts and application behaviour against the restored branch using a separate test configuration.
+4. Only switch production after an explicit owner-approved recovery decision. A restore can discard writes made after the recovery point.
+
+The existing `prelaunch-safety-copy-2026-12-03` Neon branch is a one-time copy, not a scheduled backup. No automated snapshot schedule or successful restore drill is currently confirmed. Do not claim recovery readiness until a restore has been tested.
+
 ## Product boundaries
 
 The application organizes receivables evidence and workflows. It is not a debt collection or legal service, accounting replacement, funds handler, lender, or guarantee of payment recovery. Customer businesses retain control of external communications, settlements, credit decisions, accounting adjustments and legal escalation. Collect only the minimum data needed and obtain customer authorization before processing their records.
