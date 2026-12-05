@@ -106,7 +106,7 @@ header{height:68px}
 .focus-row{display:grid;grid-template-columns:27px 1fr 22px 46px;gap:8px;align-items:center;border:0;border-bottom:1px solid #eeece5;background:transparent;padding:10px 0;text-align:left;color:#4f5d50;cursor:pointer}
 .focus-row:last-child{border:0}.focus-row:hover{background:#f7f7f1}
 .focus-rank{font:600 9px 'Space Grotesk';color:#a97838}
-.focus-row>span:nth-child(2){font-size:10px}
+.focus-row>span:nth-child(2){font-size:10px;min-width:0}.focus-row>span:nth-child(2) b{display:block;font:600 10px 'Space Grotesk';color:#26372c}.focus-row>span:nth-child(2) small{display:block;margin-top:3px;font-size:9px;line-height:1.4;color:#7b857a}
 .focus-row>b{font:600 11px 'Space Grotesk';color:#26372c}
 .focus-row>i{font-style:normal;font-size:9px;color:#71866c;text-align:right}
 .empty-insight{padding:14px 0;color:#838b80;font-size:10px;line-height:1.6}
