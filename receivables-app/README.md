@@ -17,6 +17,10 @@ Early-access B2B receivables workflow application for manufacturers, wholesalers
 - Uploaded documents remain quarantined until a ClamAV scan returns clean. Download is blocked unless scan status is clean.
 - Health endpoint at `/health`; API documentation endpoints are disabled.
 
+### Resolution priority scoring
+
+The dashboard's priority queue uses a transparent 0–100 operational triage heuristic: overdue age (0–35 points), recorded blocker (5–22), outstanding balance (0–20, logarithmic), missing owner (+5) and no active resolution task (+10). Bands are Critical (75+), High (55–74) and Normal (below 55). The API returns the component scores and reasons. These weights are product heuristics that require customer validation; they are not an AI model, probability of collection, credit score or guarantee of recovery. Teams should review the underlying invoice facts before acting.
+
 ## Important security and production limitations
 
 This is an early-access application, **not an audited production finance platform**. Do not upload live sensitive customer documents or rely on it as the system of record until the controls below are completed and independently reviewed.
