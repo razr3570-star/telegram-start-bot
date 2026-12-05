@@ -152,7 +152,8 @@ def test_owner_can_create_single_use_invitation_and_member_can_accept():
     client=TestClient(app,base_url="https://testserver")
     token=client.get("/api/csrf").json()["csrf"]
     headers={"X-CSRF-Token":token}
-    reg=client.post("/api/register",headers=headers,json={"name":"Invite Owner","email":"invite-owner@example.test","password":"invite-owner-long-password","workspace":"Invite Co"})
+    owner_email=f"smtp-owner-{uuid.uuid4().hex}@example.test"
+    reg=client.post("/api/register",headers=headers,json={"name":"Invite Owner","email":owner_email,"password":"invite-owner-long-password","workspace":"Invite Co"})
     assert reg.status_code==200,reg.text
     created=client.post("/api/team/invitations",headers=headers,json={"email":"smtp-only-invitation-test@example.test","role":"member"})
     assert created.status_code==200,created.text
