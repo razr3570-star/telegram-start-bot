@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 import os
 os.environ.setdefault("DATABASE_URL","sqlite:////tmp/receivables-test.db")
 os.environ.setdefault("SECRET_KEY","test-only-secret-key-that-is-long-enough")
-from main import app, SessionLocal, User, LoginAttempt, hash_password, validate_document_signature
+from main import app, SessionLocal, User, LoginAttempt, Document, hash_password, validate_document_signature
 
 def test_workspace_invoice_payment_task_and_reports():
     client=TestClient(app,base_url="https://testserver")
@@ -205,3 +205,31 @@ def test_registration_and_invitation_reject_malformed_emails():
     assert reg.status_code==200,reg.text
     bad_invite=client.post("/api/team/invitations",headers=headers,json={"email":"broken@","role":"member"})
     assert bad_invite.status_code==400
+
+
+def test_document_download_fails_closed_and_is_workspace_scoped(monkeypatch):
+    monkeypatch.delenv("CLAMD_HOST",raising=False)
+    owner=TestClient(app,base_url="https://testserver")
+    token=owner.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    reg=owner.post("/api/register",headers=headers,json={"name":"Vault Owner","email":"vault-owner@example.test","password":"vault-owner-long-password","workspace":"Vault Co"})
+    assert reg.status_code==200,reg.text
+    invoice=owner.post("/api/invoices",headers=headers,json={"invoice_number":"VAULT-1","buyer_name":"Buyer","amount":"1000","due_date":"2026-12-20"})
+    assert invoice.status_code==200,invoice.text
+    with SessionLocal() as db:
+        user=db.query(User).filter(User.email=="vault-owner@example.test").one()
+        doc=Document(workspace_id=user.workspace_id,invoice_id=invoice.json()["id"],uploaded_by=user.id,object_key=f"workspaces/{user.workspace_id}/invoices/{invoice.json()['id']}/sample.pdf",filename="sample.pdf",content_type="application/pdf",size_bytes=100,scan_status="quarantined")
+        db.add(doc)
+        db.commit()
+        document_id=doc.id
+    assert owner.get(f"/api/documents/{document_id}/download").status_code==423
+    scan=owner.post(f"/api/documents/{document_id}/scan",headers=headers)
+    assert scan.status_code==503
+    other=TestClient(app,base_url="https://testserver")
+    other_token=other.get("/api/csrf").json()["csrf"]
+    other_headers={"X-CSRF-Token":other_token}
+    other_reg=other.post("/api/register",headers=other_headers,json={"name":"Other Vault Owner","email":"other-vault-owner@example.test","password":"other-vault-owner-long-password","workspace":"Other Vault"})
+    assert other_reg.status_code==200,other_reg.text
+    assert other.get(f"/api/documents/{document_id}/download").status_code==404
+    assert other.delete(f"/api/documents/{document_id}",headers=other_headers).status_code==404
+    assert other.get(f"/api/documents?invoice_id={invoice.json()['id']}").status_code==404
