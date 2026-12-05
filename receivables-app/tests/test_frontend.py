@@ -11,7 +11,7 @@ def test_frontend_uses_in_app_dialogs_not_browser_blocking_prompts():
 def test_invoice_upload_is_client_side_and_requires_human_review():
     source = (Path(__file__).parents[1] / "static" / "app.js").read_text(encoding="utf-8")
     assert "Please verify every value before saving." in source
-    assert "Reading your file in this browser." in source
+    assert "Reading this file locally in your browser." in source
 
 def test_frontend_supports_workspace_invitation_acceptance_and_manual_sharing():
     source = (Path(__file__).parents[1] / "static" / "app.js").read_text(encoding="utf-8")
@@ -37,7 +37,10 @@ def test_frontend_exposes_password_recovery_mfa_and_optional_ai_review():
 def test_large_invoice_files_can_be_attached_after_manual_entry():
     source = (Path(__file__).parents[1] / "static" / "app.js").read_text(encoding="utf-8")
     html = (Path(__file__).parents[1] / "static" / "index.html").read_text(encoding="utf-8")
-    assert "attach the original in the invoice document vault" in source
+    assert "PDFDataRangeTransport" in source
+    assert "rangeChunkSize:65536" in source
+    assert "first "+pagesReviewed+" of "+totalPages+" pages" in source
+    assert "12*1024*1024" not in source
     assert "larger files attach after saving" in html
 
 
@@ -45,3 +48,11 @@ def test_mfa_recovery_codes_are_presented_once_in_security_ui():
     source = (Path(__file__).parents[1] / "static" / "app.js").read_text(encoding="utf-8")
     assert "Save these ten single-use recovery codes now" in source
     assert "copyMfaRecovery" in source
+
+
+def test_large_pdf_extraction_uses_range_reads_and_caps_auto_fill_pages():
+    source = (Path(__file__).parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+    assert "file.slice(begin,end).arrayBuffer()" in source
+    assert "disableStream:true" in source
+    assert "Math.min(totalPages,20)" in source
+    assert "await doc.destroy()" in source
