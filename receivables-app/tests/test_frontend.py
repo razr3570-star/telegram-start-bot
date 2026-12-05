@@ -19,3 +19,23 @@ def test_frontend_supports_workspace_invitation_acceptance_and_manual_sharing():
     assert "/api/team/invitations/accept" in source
     assert "/api/team/invitations" in source
     assert "Copy invitation link" in source
+
+
+def test_frontend_exposes_password_recovery_mfa_and_optional_ai_review():
+    source = (Path(__file__).parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+    html = (Path(__file__).parents[1] / "static" / "index.html").read_text(encoding="utf-8")
+    assert "/api/auth/password-reset/request" in source
+    assert "/api/auth/password-reset/confirm" in source
+    assert "/api/security/mfa/setup" in source
+    assert "/api/security/mfa/confirm" in source
+    assert "/api/intelligence/analysis" in source
+    assert "passwordResetConfirmDialog" in html
+    assert 'data-view="security"' in html
+    assert "ai-review-card" in html
+
+
+def test_large_invoice_files_can_be_attached_after_manual_entry():
+    source = (Path(__file__).parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+    html = (Path(__file__).parents[1] / "static" / "index.html").read_text(encoding="utf-8")
+    assert "attach the original in the invoice document vault" in source
+    assert "larger files attach after saving" in html

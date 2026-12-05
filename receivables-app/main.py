@@ -1,4 +1,6 @@
-import os, csv, io, secrets, hashlib, hmac, uuid, mimetypes, socket, re
+import os, csv, io, secrets, hashlib, hmac, uuid, mimetypes, socket, re, base64, struct, time, ssl, smtplib, json, urllib.request, urllib.error
+from email.message import EmailMessage
+from urllib.parse import quote
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Optional
@@ -6,7 +8,7 @@ from fastapi import FastAPI, Request, HTTPException, Depends, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
-from sqlalchemy import create_engine, String, Integer, Numeric, Date, DateTime, ForeignKey, Text, UniqueConstraint, func, select
+from sqlalchemy import create_engine, String, Integer, BigInteger, Boolean, Numeric, Date, DateTime, ForeignKey, Text, UniqueConstraint, func, select, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
 import boto3
 from botocore.config import Config
@@ -32,6 +34,10 @@ class User(Base):
     full_name:Mapped[str]=mapped_column(String(120))
     password_hash:Mapped[str]=mapped_column(String(256))
     role:Mapped[str]=mapped_column(String(20),default="owner")
+    mfa_secret:Mapped[Optional[str]]=mapped_column(String(64),nullable=True)
+    mfa_pending_secret:Mapped[Optional[str]]=mapped_column(String(64),nullable=True)
+    mfa_enabled:Mapped[bool]=mapped_column(Boolean,default=False,nullable=False)
+    session_version:Mapped[int]=mapped_column(Integer,default=0,nullable=False)
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
 class Invoice(Base):
     __tablename__="invoices"
@@ -93,7 +99,7 @@ class Document(Base):
     object_key:Mapped[str]=mapped_column(String(500),unique=True)
     filename:Mapped[str]=mapped_column(String(255))
     content_type:Mapped[str]=mapped_column(String(120))
-    size_bytes:Mapped[int]=mapped_column(Integer)
+    size_bytes:Mapped[int]=mapped_column(BigInteger)
     scan_status:Mapped[str]=mapped_column(String(30),default="pending")
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
 
@@ -114,7 +120,25 @@ class LoginAttempt(Base):
     subject_hash:Mapped[str]=mapped_column(String(64),index=True)
     attempted_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),index=True,default=lambda:datetime.now(timezone.utc))
 
+class PasswordResetToken(Base):
+    __tablename__="password_reset_tokens"
+    id:Mapped[int]=mapped_column(Integer,primary_key=True)
+    user_id:Mapped[int]=mapped_column(ForeignKey("users.id"),index=True)
+    token_hash:Mapped[str]=mapped_column(String(64),unique=True,index=True)
+    expires_at:Mapped[datetime]=mapped_column(DateTime(timezone=True))
+    used_at:Mapped[Optional[datetime]]=mapped_column(DateTime(timezone=True),nullable=True)
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
+
 Base.metadata.create_all(engine)
+# Safe additive migration for existing production databases.
+with engine.begin() as conn:
+    user_columns={c["name"] for c in inspect(conn).get_columns("users")}
+    additions={"mfa_secret":"VARCHAR(64)","mfa_pending_secret":"VARCHAR(64)","mfa_enabled":"BOOLEAN NOT NULL DEFAULT FALSE","session_version":"INTEGER NOT NULL DEFAULT 0"}
+    for column,ddl in additions.items():
+        if column not in user_columns:
+            conn.execute(text(f"ALTER TABLE users ADD COLUMN {column} {ddl}"))
+    if conn.dialect.name=="postgresql":
+        conn.execute(text("ALTER TABLE documents ALTER COLUMN size_bytes TYPE BIGINT"))
 app=FastAPI(title="Receivables Resolution Desk",docs_url=None,redoc_url=None)
 app.add_middleware(SessionMiddleware,secret_key=SECRET_KEY,session_cookie="rrd_session",max_age=60*60*12,same_site="lax",https_only=True)
 app.mount("/static",StaticFiles(directory="static"),name="static")
@@ -150,11 +174,58 @@ def verify_password(password:str,stored:str)->bool:
         check=hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt_hex),n=2**14,r=8,p=1,dklen=32)
         return hmac.compare_digest(check.hex(),digest)
     except Exception: return False
+
+def totp_code(secret:str,at_time:Optional[float]=None)->str:
+    """RFC 6238 TOTP using SHA-1, six digits and a 30-second time step."""
+    padded=secret.upper()+"="*((8-len(secret)%8)%8)
+    key=base64.b32decode(padded,casefold=True)
+    counter=int((time.time() if at_time is None else at_time)//30)
+    digest=hmac.new(key,struct.pack(">Q",counter),hashlib.sha1).digest()
+    offset=digest[-1]&0x0f
+    number=(struct.unpack(">I",digest[offset:offset+4])[0]&0x7fffffff)%1_000_000
+    return f"{number:06d}"
+
+def verify_totp(secret:str,code:str)->bool:
+    if not secret or not re.fullmatch(r"\d{6}",str(code or "")): return False
+    now=time.time()
+    return any(hmac.compare_digest(totp_code(secret,now+step*30),str(code)) for step in (-1,0,1))
+
+def email_delivery_configured()->bool:
+    return bool(os.environ.get("SMTP_HOST") and os.environ.get("SMTP_FROM_EMAIL"))
+
+def send_transactional_email(to_email:str,subject:str,body:str)->None:
+    if not email_delivery_configured():
+        raise RuntimeError("SMTP_HOST and SMTP_FROM_EMAIL are required for email delivery.")
+    message=EmailMessage()
+    message["From"]=os.environ["SMTP_FROM_EMAIL"]
+    message["To"]=to_email
+    message["Subject"]=subject
+    message.set_content(body)
+    host=os.environ["SMTP_HOST"]
+    port=int(os.environ.get("SMTP_PORT","587"))
+    if os.environ.get("SMTP_USE_SSL","false").lower()=="true":
+        server=smtplib.SMTP_SSL(host,port,timeout=20,context=ssl.create_default_context())
+    else:
+        server=smtplib.SMTP(host,port,timeout=20)
+    try:
+        if os.environ.get("SMTP_USE_STARTTLS","true").lower()=="true" and os.environ.get("SMTP_USE_SSL","false").lower()!="true":
+            server.starttls(context=ssl.create_default_context())
+        username=os.environ.get("SMTP_USERNAME","")
+        if username: server.login(username,os.environ.get("SMTP_PASSWORD",""))
+        server.send_message(message)
+    finally:
+        server.quit()
+
+def utc_datetime(value:datetime)->datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 def current_user(request:Request,db:Session=Depends(db_session))->User:
     uid=request.session.get("uid")
     if not uid: raise HTTPException(401,"Please sign in to continue.")
     user=db.get(User,int(uid))
     if not user: request.session.clear(); raise HTTPException(401,"Session expired. Please sign in again.")
+    if int(request.session.get("sv",0))!=int(user.session_version or 0):
+        request.session.clear()
+        raise HTTPException(401,"Your session was revoked. Please sign in again.")
     return user
 def log(db,user,invoice,event,detail=""):
     db.add(Activity(workspace_id=user.workspace_id,invoice_id=invoice.id if invoice else None,user_id=user.id,event=event,detail=detail[:1500]))
@@ -172,7 +243,9 @@ def home(): return open("static/index.html",encoding="utf-8").read()
 @app.get("/health")
 def health(db:Session=Depends(db_session)):
     db.execute(select(1))
-    return {"status":"ok","database":"connected"}
+    storage_ready=bool(STORAGE_ENDPOINT and STORAGE_BUCKET and os.environ.get("NEON_STORAGE_ACCESS_KEY") and os.environ.get("NEON_STORAGE_SECRET_KEY"))
+    scanner_ready=bool(os.environ.get("CLAMD_HOST"))
+    return {"status":"ok" if storage_ready and scanner_ready else "degraded","database":"connected","private_storage_configured":storage_ready,"malware_scanner_configured":scanner_ready,"email_delivery_configured":email_delivery_configured(),"ai_analysis_configured":bool(os.environ.get("OPENAI_API_KEY")),"automated_backups_configured":False,"customer_readiness":"not_certified"}
 @app.get("/api/csrf")
 def csrf(request:Request):
     token=request.cookies.get("rrd_csrf")
@@ -192,18 +265,15 @@ def register(payload:dict,request:Request,db:Session=Depends(db_session)):
     w=Workspace(name=workspace); db.add(w); db.flush()
     u=User(workspace_id=w.id,email=email,full_name=name,password_hash=hash_password(password),role="owner")
     db.add(u); db.flush(); log(db,u,None,"workspace_created","New workspace created")
-    db.commit(); request.session.clear(); request.session["uid"]=u.id
+    db.commit(); request.session.clear(); request.session["uid"]=u.id; request.session["sv"]=u.session_version
     return {"ok":True,"user":{"name":u.full_name,"email":u.email,"workspace":w.name}}
 @app.post("/api/login")
 def login(payload:dict,request:Request,db:Session=Depends(db_session)):
     email=str(payload.get("email","")).strip().lower()[:254]; password=str(payload.get("password",""))
     if len(password)>128: raise HTTPException(400,"Password must be 128 characters or fewer.")
     ip=request.client.host if request.client else "unknown"
-    # Persist a one-way identifier and attempt timestamps in Postgres so limits
-    # survive process restarts and are shared by app instances.
     subject_hash=hashlib.sha256((ip+":"+email).encode("utf-8")).hexdigest()
-    now=datetime.now(timezone.utc)
-    cutoff=now-timedelta(minutes=15)
+    now=datetime.now(timezone.utc); cutoff=now-timedelta(minutes=15)
     db.query(LoginAttempt).filter(LoginAttempt.attempted_at<cutoff).delete(synchronize_session=False)
     attempts=db.scalar(select(func.count(LoginAttempt.id)).where(LoginAttempt.subject_hash==subject_hash,LoginAttempt.attempted_at>=cutoff)) or 0
     if attempts>=10:
@@ -211,13 +281,67 @@ def login(payload:dict,request:Request,db:Session=Depends(db_session)):
         raise HTTPException(429,"Too many sign-in attempts. Try again in 15 minutes.")
     u=db.scalar(select(User).where(User.email==email))
     if not u or not verify_password(password,u.password_hash):
-        db.add(LoginAttempt(subject_hash=subject_hash,attempted_at=now))
-        db.commit()
+        db.add(LoginAttempt(subject_hash=subject_hash,attempted_at=now)); db.commit()
         raise HTTPException(401,"Email or password is incorrect.")
+    if u.mfa_enabled and not verify_totp(u.mfa_secret or "",str(payload.get("totp",""))):
+        db.add(LoginAttempt(subject_hash=subject_hash,attempted_at=now)); db.commit()
+        raise HTTPException(401,"A valid six-digit authenticator code is required.")
     db.query(LoginAttempt).filter(LoginAttempt.subject_hash==subject_hash).delete(synchronize_session=False)
-    request.session.clear(); request.session["uid"]=u.id
+    request.session.clear(); request.session["uid"]=u.id; request.session["sv"]=u.session_version
     log(db,u,None,"signed_in","Successful sign-in"); db.commit()
     return {"ok":True,"user":{"name":u.full_name,"email":u.email}}
+@app.post("/api/auth/password-reset/request")
+def password_reset_request(p:dict,request:Request,db:Session=Depends(db_session)):
+    email=str(p.get("email","")).strip().lower()[:254]
+    if not valid_email(email): raise HTTPException(400,"Enter a valid business email address.")
+    if not email_delivery_configured():
+        raise HTTPException(503,"Account recovery email is not configured yet. The workspace administrator must connect SMTP email delivery.")
+    ip=request.client.host if request.client else "unknown"
+    subject_hash=hashlib.sha256(("password-reset:"+ip+":"+email).encode("utf-8")).hexdigest()
+    now=datetime.now(timezone.utc); cutoff=now-timedelta(hours=1)
+    db.query(LoginAttempt).filter(LoginAttempt.attempted_at<now-timedelta(days=1)).delete(synchronize_session=False)
+    attempts=db.scalar(select(func.count(LoginAttempt.id)).where(LoginAttempt.subject_hash==subject_hash,LoginAttempt.attempted_at>=cutoff)) or 0
+    if attempts>=3:
+        db.commit()
+        raise HTTPException(429,"Too many recovery requests. Try again later.")
+    db.add(LoginAttempt(subject_hash=subject_hash,attempted_at=now))
+    user=db.scalar(select(User).where(User.email==email))
+    if user:
+        raw_token=secrets.token_urlsafe(40)
+        token_hash=hashlib.sha256(raw_token.encode()).hexdigest()
+        db.add(PasswordResetToken(user_id=user.id,token_hash=token_hash,expires_at=now+timedelta(minutes=30)))
+        db.commit()
+        base=os.environ.get("PUBLIC_APP_URL",str(request.base_url).rstrip("/")).rstrip("/")
+        link=base+"/?reset="+raw_token
+        try:
+            send_transactional_email(email,"Reset your INVOSIGHT password",f"Use this one-time link to reset your password. It expires in 30 minutes.\n\n{link}\n\nIf you did not request this, ignore this email.")
+        except Exception:
+            db.query(PasswordResetToken).filter(PasswordResetToken.token_hash==token_hash).update({"used_at":now})
+            db.commit()
+            raise HTTPException(503,"Recovery email could not be delivered. Check the SMTP configuration.")
+    else:
+        db.commit()
+    return {"ok":True,"message":"If an account exists for that email, a recovery link has been sent."}
+
+@app.post("/api/auth/password-reset/confirm")
+def password_reset_confirm(p:dict,db:Session=Depends(db_session)):
+    raw_token=str(p.get("token",""))
+    password=str(p.get("password",""))
+    if len(password)<12 or len(password)>128: raise HTTPException(400,"Use a password between 12 and 128 characters.")
+    token_hash=hashlib.sha256(raw_token.encode()).hexdigest()
+    row=db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash==token_hash,PasswordResetToken.used_at.is_(None)))
+    now=datetime.now(timezone.utc)
+    if not row or utc_datetime(row.expires_at)<now: raise HTTPException(400,"This recovery link is invalid or expired. Request a new one.")
+    user=db.get(User,row.user_id)
+    if not user: raise HTTPException(400,"This recovery link is invalid or expired. Request a new one.")
+    user.password_hash=hash_password(password)
+    user.session_version=int(user.session_version or 0)+1
+    for other in db.scalars(select(PasswordResetToken).where(PasswordResetToken.user_id==user.id,PasswordResetToken.used_at.is_(None))):
+        other.used_at=now
+    log(db,user,None,"password_reset","Password reset completed; previous sessions revoked")
+    db.commit()
+    return {"ok":True,"message":"Password updated. Sign in with your new password."}
+
 @app.post("/api/logout")
 def logout(request:Request,db:Session=Depends(db_session),u:User=Depends(current_user)):
     log(db,u,None,"signed_out","Signed out"); db.commit(); request.session.clear(); return {"ok":True}
@@ -225,6 +349,40 @@ def logout(request:Request,db:Session=Depends(db_session),u:User=Depends(current
 def me(u:User=Depends(current_user),db:Session=Depends(db_session)):
     w=db.get(Workspace,u.workspace_id)
     return {"name":u.full_name,"email":u.email,"workspace":w.name if w else "Workspace","role":u.role}
+
+@app.get("/api/security/mfa/status")
+def mfa_status(u:User=Depends(current_user)):
+    return {"enabled":bool(u.mfa_enabled),"method":"TOTP authenticator" if u.mfa_enabled else None}
+
+@app.post("/api/security/mfa/setup")
+def mfa_setup(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    if not verify_password(str(p.get("password","")),u.password_hash):
+        raise HTTPException(403,"Confirm your current password to set up two-step verification.")
+    secret=base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+    u.mfa_pending_secret=secret
+    db.commit()
+    label=quote("INVOSIGHT:"+u.email,safe="")
+    issuer=quote("INVOSIGHT",safe="")
+    uri=f"otpauth://totp/{label}?secret={secret}&issuer={issuer}&algorithm=SHA1&digits=6&period=30"
+    return {"secret":secret,"otpauth_uri":uri,"message":"Add this key to an authenticator app, then confirm with its current six-digit code."}
+
+@app.post("/api/security/mfa/confirm")
+def mfa_confirm(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    if not verify_totp(u.mfa_pending_secret or "",str(p.get("code",""))):
+        raise HTTPException(400,"The authenticator code is not valid. Check the device time and try again.")
+    u.mfa_secret=u.mfa_pending_secret; u.mfa_pending_secret=None; u.mfa_enabled=True
+    log(db,u,None,"mfa_enabled","TOTP two-step verification enabled")
+    db.commit()
+    return {"ok":True,"enabled":True}
+
+@app.post("/api/security/mfa/disable")
+def mfa_disable(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    if not verify_password(str(p.get("password","")),u.password_hash) or not verify_totp(u.mfa_secret or "",str(p.get("code",""))):
+        raise HTTPException(403,"Current password and a valid authenticator code are required.")
+    u.mfa_enabled=False; u.mfa_secret=None; u.mfa_pending_secret=None
+    log(db,u,None,"mfa_disabled","TOTP two-step verification disabled")
+    db.commit()
+    return {"ok":True,"enabled":False}
 @app.get("/api/dashboard")
 def dashboard(u:User=Depends(current_user),db:Session=Depends(db_session)):
     base=Invoice.workspace_id==u.workspace_id
@@ -574,7 +732,7 @@ def accept_team_invitation(p:dict,request:Request,db:Session=Depends(db_session)
     user=User(workspace_id=invite.workspace_id,email=email,full_name=name,password_hash=hash_password(password),role=invite.role)
     db.add(user); db.flush(); invite.accepted_at=datetime.now(timezone.utc)
     db.add(Activity(workspace_id=invite.workspace_id,invoice_id=None,user_id=user.id,event="team_invitation_accepted",detail=f"{email} joined as {invite.role}"))
-    db.commit(); request.session.clear(); request.session["uid"]=user.id
+    db.commit(); request.session.clear(); request.session["uid"]=user.id; request.session["sv"]=user.session_version
     workspace=db.get(Workspace,invite.workspace_id)
     return {"ok":True,"user":{"name":user.full_name,"email":user.email,"workspace":workspace.name if workspace else "Workspace"}}
 @app.post("/api/communications/draft")
@@ -659,6 +817,36 @@ def resolution_priorities(limit:int=20,u:User=Depends(current_user),db:Session=D
         })
     result.sort(key=lambda item:(-item["priority_score"],-item["outstanding"],item["due_date"]))
     return {"items":result[:limit],"scoring_note":"Transparent operational triage heuristic. Scores prioritize review; they are not AI predictions, credit assessments or guarantees of recovery."}
+
+@app.post("/api/intelligence/analysis")
+def ai_portfolio_analysis(u:User=Depends(current_user),db:Session=Depends(db_session)):
+    api_key=os.environ.get("OPENAI_API_KEY","")
+    if not api_key:
+        raise HTTPException(503,"AI analysis is not enabled. Configure OPENAI_API_KEY and OPENAI_MODEL to activate it; the rules-based priority queue remains available.")
+    invoices=list(db.scalars(select(Invoice).where(Invoice.workspace_id==u.workspace_id).limit(5000)))
+    paid_rows=db.execute(select(Payment.invoice_id,func.sum(Payment.amount)).where(Payment.workspace_id==u.workspace_id).group_by(Payment.invoice_id)).all()
+    paid_by_invoice={invoice_id:Decimal(str(total or 0)) for invoice_id,total in paid_rows}
+    today=date.today(); open_rows=[]; blocker_counts={}
+    for invoice in invoices:
+        balance=max(Decimal("0"),Decimal(invoice.amount)-paid_by_invoice.get(invoice.id,Decimal("0")))
+        if balance<=0 or invoice.status.lower() in {"paid","closed"}: continue
+        overdue=max(0,(today-invoice.due_date).days); open_rows.append((invoice,balance,overdue))
+        blocker=invoice.blocker or "Unclassified"; blocker_counts[blocker]=blocker_counts.get(blocker,0)+1
+    task_total=db.scalar(select(func.count(Task.id)).where(Task.workspace_id==u.workspace_id)) or 0
+    task_done=db.scalar(select(func.count(Task.id)).where(Task.workspace_id==u.workspace_id,Task.status=="Done")) or 0
+    aggregate={"invoice_count":len(invoices),"open_invoice_count":len(open_rows),"outstanding_total":round(sum(float(b) for _,b,_ in open_rows),2),"overdue_invoice_count":sum(1 for _,_,days in open_rows if days>0),"overdue_outstanding":round(sum(float(b) for _,b,days in open_rows if days>0),2),"blocker_distribution":blocker_counts,"unassigned_open_invoices":sum(1 for i,_,_ in open_rows if not (i.owner or "").strip()),"tasks_total":task_total,"tasks_completed":task_done}
+    payload={"model":os.environ.get("OPENAI_MODEL","gpt-4o-mini"),"temperature":0.2,"messages":[{"role":"system","content":"You are an accounts-receivable operations analyst. Analyze only the aggregate metrics supplied. Give 4-6 concise, prioritized observations and practical next steps. Do not invent causes, predict payment, promise recovery, or provide legal/credit decisions. Clearly distinguish observed facts from hypotheses. No customer names or invoice-level details are supplied."},{"role":"user","content":"Review this anonymized receivables portfolio summary and return a concise operational review:\n"+json.dumps(aggregate,ensure_ascii=False)}]}
+    req=urllib.request.Request("https://api.openai.com/v1/chat/completions",data=json.dumps(payload).encode("utf-8"),headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"},method="POST")
+    try:
+        with urllib.request.urlopen(req,timeout=30) as response: result=json.loads(response.read(1_000_000).decode("utf-8"))
+        analysis=result["choices"][0]["message"]["content"].strip()
+        if not analysis: raise ValueError("Empty AI response")
+    except urllib.error.HTTPError:
+        raise HTTPException(502,"The AI provider rejected the request. Check the configured API key and model.")
+    except Exception:
+        raise HTTPException(502,"AI analysis could not be completed. Try again later.")
+    log(db,u,None,"ai_portfolio_analysis","Generated an analysis from anonymized aggregate receivables metrics"); db.commit()
+    return {"analysis":analysis,"aggregate":aggregate,"data_scope":"Only anonymized aggregate counts and totals were sent. Buyer names, invoice numbers, notes and documents were not sent."}
 
 @app.get("/api/buyers")
 def buyers(u:User=Depends(current_user),db:Session=Depends(db_session)):

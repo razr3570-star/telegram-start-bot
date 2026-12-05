@@ -307,3 +307,37 @@ dialog{padding:28px}
 .document-row small{display:block;color:#7c847b;margin-top:4px;font-size:10px}
 .document-row button{font-size:11px;padding:7px 10px;border:1px solid #d5d8cf;border-radius:6px;background:#fff;color:#334638;cursor:pointer}
 @media(max-width:650px){.document-row{align-items:flex-start;flex-direction:column}.document-row>span:last-child{display:flex;gap:7px}}
+
+/* SECURITY + AI REVIEW */
+#totpField{margin-top:12px}
+#totpField input{width:100%;box-sizing:border-box}
+#forgotPassword{display:block;margin:13px 0 0 auto;font-size:12px}
+.security-card{padding:22px;border:1px solid #dedbd1;border-radius:10px;background:#fffefa}
+.security-card h3{font-size:20px;margin:0 0 8px}
+.security-card p{color:#687168;line-height:1.6}
+.security-card label{display:block;margin:14px 0 7px}
+.security-card input{max-width:260px;padding:12px;border:1px solid #dcded5;border-radius:7px}
+.mfa-secret{display:inline-block;padding:12px;background:#f1efe8;border-radius:7px;word-break:break-all;letter-spacing:1px}
+.ai-review-card{margin:14px 0 20px;padding:22px 25px;background:#fffefa;border:1px solid #dedbd1;border-radius:11px}
+.ai-review-output{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 'DM Sans',sans-serif;color:#566157;background:#f7f6f0;border-radius:8px;padding:15px;margin:14px 0 0;min-height:40px}
+#passwordResetDialog,#passwordResetConfirmDialog{width:min(480px,calc(100vw - 32px));border:1px solid #dedbd1;border-radius:12px;padding:26px;background:#fffefa;color:#202923}
+#passwordResetDialog form,#passwordResetConfirmDialog form{display:grid;gap:12px}
+#passwordResetDialog input,#passwordResetConfirmDialog input{padding:13px;border:1px solid #dcded5;border-radius:7px}
+@media(max-width:650px){.ai-review-card{padding:16px}.security-card{padding:16px}}
+
+/* SECURITY + AI REVIEW */
+#totpField{margin-top:12px}
+#totpField input{width:100%;box-sizing:border-box}
+#forgotPassword{display:block;margin:13px 0 0 auto;font-size:12px}
+.security-card{padding:22px;border:1px solid #dedbd1;border-radius:10px;background:#fffefa}
+.security-card h3{font-size:20px;margin:0 0 8px}
+.security-card p{color:#687168;line-height:1.6}
+.security-card label{display:block;margin:14px 0 7px}
+.security-card input{max-width:260px;padding:12px;border:1px solid #dcded5;border-radius:7px}
+.mfa-secret{display:inline-block;padding:12px;background:#f1efe8;border-radius:7px;word-break:break-all;letter-spacing:1px}
+.ai-review-card{margin:14px 0 20px;padding:22px 25px;background:#fffefa;border:1px solid #dedbd1;border-radius:11px}
+.ai-review-output{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 'DM Sans',sans-serif;color:#566157;background:#f7f6f0;border-radius:8px;padding:15px;margin:14px 0 0;min-height:40px}
+#passwordResetDialog,#passwordResetConfirmDialog{width:min(480px,calc(100vw - 32px));border:1px solid #dedbd1;border-radius:12px;padding:26px;background:#fffefa;color:#202923}
+#passwordResetDialog form,#passwordResetConfirmDialog form{display:grid;gap:12px}
+#passwordResetDialog input,#passwordResetConfirmDialog input{padding:13px;border:1px solid #dcded5;border-radius:7px}
+@media(max-width:650px){.ai-review-card{padding:16px}.security-card{padding:16px}}

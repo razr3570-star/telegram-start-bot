@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 import os
 os.environ.setdefault("DATABASE_URL","sqlite:////tmp/receivables-test.db")
 os.environ.setdefault("SECRET_KEY","test-only-secret-key-that-is-long-enough")
-from main import app, SessionLocal, User, LoginAttempt, Document, hash_password, validate_document_signature
+from main import app, SessionLocal, User, LoginAttempt, Document, hash_password, validate_document_signature, totp_code
 
 def test_workspace_invoice_payment_task_and_reports():
     client=TestClient(app,base_url="https://testserver")
@@ -249,3 +249,95 @@ def test_document_download_fails_closed_and_is_workspace_scoped(monkeypatch):
     assert other.get(f"/api/documents/{document_id}/download").status_code==404
     assert other.delete(f"/api/documents/{document_id}",headers=other_headers).status_code==404
     assert other.get(f"/api/documents?invoice_id={invoice.json()['id']}").status_code==404
+
+
+def test_totp_mfa_is_required_and_valid_code_allows_sign_in():
+    import base64
+    client=TestClient(app,base_url="https://testserver")
+    token=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    reg=client.post("/api/register",headers=headers,json={"name":"MFA Owner","email":"mfa-owner@example.test","password":"mfa-owner-long-password","workspace":"MFA Co"})
+    assert reg.status_code==200,reg.text
+    secret=base64.b32encode(b"invosight-mfa-test-secret").decode("ascii").rstrip("=")
+    with SessionLocal() as db:
+        user=db.query(User).filter(User.email=="mfa-owner@example.test").one()
+        user.mfa_secret=secret
+        user.mfa_enabled=True
+        db.commit()
+    fresh=TestClient(app,base_url="https://testserver")
+    csrf=fresh.get("/api/csrf").json()["csrf"]
+    login_headers={"X-CSRF-Token":csrf}
+    missing=fresh.post("/api/login",headers=login_headers,json={"email":"mfa-owner@example.test","password":"mfa-owner-long-password"})
+    assert missing.status_code==401
+    valid=fresh.post("/api/login",headers=login_headers,json={"email":"mfa-owner@example.test","password":"mfa-owner-long-password","totp":totp_code(secret)})
+    assert valid.status_code==200,valid.text
+
+
+def test_password_reset_is_single_use_and_revokes_existing_sessions(monkeypatch):
+    import re
+    import main
+    sent=[]
+    monkeypatch.setattr(main,"email_delivery_configured",lambda:True)
+    monkeypatch.setattr(main,"send_transactional_email",lambda to,subject,body:sent.append((to,subject,body)))
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":csrf}
+    reg=client.post("/api/register",headers=headers,json={"name":"Recovery Owner","email":"recovery-owner@example.test","password":"recovery-old-password","workspace":"Recovery Co"})
+    assert reg.status_code==200,reg.text
+    assert client.get("/api/me").status_code==200
+    requested=client.post("/api/auth/password-reset/request",headers=headers,json={"email":"recovery-owner@example.test"})
+    assert requested.status_code==200,requested.text
+    assert len(sent)==1
+    match=re.search(r"\?reset=([A-Za-z0-9_-]+)",sent[0][2])
+    assert match
+    reset_token=match.group(1)
+    confirmed=client.post("/api/auth/password-reset/confirm",headers=headers,json={"token":reset_token,"password":"recovery-new-password"})
+    assert confirmed.status_code==200,confirmed.text
+    assert client.get("/api/me").status_code==401
+    replay=client.post("/api/auth/password-reset/confirm",headers=headers,json={"token":reset_token,"password":"recovery-another-password"})
+    assert replay.status_code==400
+    new_client=TestClient(app,base_url="https://testserver")
+    new_csrf=new_client.get("/api/csrf").json()["csrf"]
+    signed_in=new_client.post("/api/login",headers={"X-CSRF-Token":new_csrf},json={"email":"recovery-owner@example.test","password":"recovery-new-password"})
+    assert signed_in.status_code==200,signed_in.text
+
+
+def test_password_reset_fails_closed_without_email_delivery(monkeypatch):
+    import main
+    monkeypatch.setattr(main,"email_delivery_configured",lambda:False)
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    response=client.post("/api/auth/password-reset/request",headers={"X-CSRF-Token":csrf},json={"email":"nobody@example.test"})
+    assert response.status_code==503
+
+
+def test_ai_analysis_fails_clearly_when_provider_is_not_configured(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY",raising=False)
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":csrf}
+    reg=client.post("/api/register",headers=headers,json={"name":"AI Owner","email":"ai-owner@example.test","password":"ai-owner-long-password","workspace":"AI Co"})
+    assert reg.status_code==200,reg.text
+    response=client.post("/api/intelligence/analysis",headers=headers,json={})
+    assert response.status_code==503
+    assert "OPENAI_API_KEY" in response.json()["detail"]
+
+
+def test_large_document_metadata_supports_files_above_two_gibibytes(monkeypatch):
+    class FakeStorage:
+        def generate_presigned_url(self,*args,**kwargs):
+            return "https://storage.example.test/upload"
+    monkeypatch.setattr("main.storage_client",lambda:FakeStorage())
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":csrf}
+    reg=client.post("/api/register",headers=headers,json={"name":"Large File Owner","email":"large-file-owner@example.test","password":"large-file-owner-long-password","workspace":"Large File Co"})
+    assert reg.status_code==200,reg.text
+    invoice=client.post("/api/invoices",headers=headers,json={"invoice_number":"LARGE-1","buyer_name":"Buyer","amount":"1000","due_date":"2026-12-20"})
+    assert invoice.status_code==200,invoice.text
+    size=3*1024*1024*1024
+    response=client.post("/api/documents/presign",headers=headers,json={"invoice_id":invoice.json()["id"],"filename":"large.pdf","content_type":"application/pdf","size_bytes":size})
+    assert response.status_code==200,response.text
+    with SessionLocal() as db:
+        document=db.query(Document).filter(Document.filename=="large.pdf").one()
+        assert document.size_bytes==size
