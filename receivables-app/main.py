@@ -847,9 +847,9 @@ def resolution_priorities(limit:int=20,u:User=Depends(current_user),db:Session=D
 
 @app.post("/api/intelligence/analysis")
 def ai_portfolio_analysis(u:User=Depends(current_user),db:Session=Depends(db_session)):
-    api_key=os.environ.get("OPENAI_API_KEY","")
+    api_key=os.environ.get("NEON_AI_GATEWAY_TOKEN") or os.environ.get("OPENAI_API_KEY","")
     if not api_key:
-        raise HTTPException(503,"AI analysis is not enabled. Configure OPENAI_API_KEY and OPENAI_MODEL to activate it; the rules-based priority queue remains available.")
+        raise HTTPException(503,"AI analysis is not enabled. Configure NEON_AI_GATEWAY_TOKEN with NEON_AI_GATEWAY_BASE_URL, or configure OPENAI_API_KEY and OPENAI_BASE_URL; the rules-based priority queue remains available.")
     invoices=list(db.scalars(select(Invoice).where(Invoice.workspace_id==u.workspace_id).limit(5000)))
     paid_rows=db.execute(select(Payment.invoice_id,func.sum(Payment.amount)).where(Payment.workspace_id==u.workspace_id).group_by(Payment.invoice_id)).all()
     paid_by_invoice={invoice_id:Decimal(str(total or 0)) for invoice_id,total in paid_rows}
@@ -863,10 +863,17 @@ def ai_portfolio_analysis(u:User=Depends(current_user),db:Session=Depends(db_ses
     task_done=db.scalar(select(func.count(Task.id)).where(Task.workspace_id==u.workspace_id,Task.status=="Done")) or 0
     aggregate={"invoice_count":len(invoices),"open_invoice_count":len(open_rows),"outstanding_total":round(sum(float(b) for _,b,_ in open_rows),2),"overdue_invoice_count":sum(1 for _,_,days in open_rows if days>0),"overdue_outstanding":round(sum(float(b) for _,b,days in open_rows if days>0),2),"blocker_distribution":blocker_counts,"unassigned_open_invoices":sum(1 for i,_,_ in open_rows if not (i.owner or "").strip()),"tasks_total":task_total,"tasks_completed":task_done}
     payload={"model":os.environ.get("OPENAI_MODEL","gpt-4o-mini"),"temperature":0.2,"messages":[{"role":"system","content":"You are an accounts-receivable operations analyst. Analyze only the aggregate metrics supplied. Give 4-6 concise, prioritized observations and practical next steps. Do not invent causes, predict payment, promise recovery, or provide legal/credit decisions. Clearly distinguish observed facts from hypotheses. No customer names or invoice-level details are supplied."},{"role":"user","content":"Review this anonymized receivables portfolio summary and return a concise operational review:\n"+json.dumps(aggregate,ensure_ascii=False)}]}
-    req=urllib.request.Request("https://api.openai.com/v1/chat/completions",data=json.dumps(payload).encode("utf-8"),headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"},method="POST")
+    gateway_base=os.environ.get("OPENAI_BASE_URL","").strip().rstrip("/") or os.environ.get("NEON_AI_GATEWAY_BASE_URL","").strip().rstrip("/")
+    if not gateway_base: gateway_base="https://api.openai.com/v1"
+    if not gateway_base.endswith("/v1"): gateway_base+="/v1"
+    req=urllib.request.Request(gateway_base+"/chat/completions",data=json.dumps(payload).encode("utf-8"),headers={"Authorization":"Bearer "+api_key,"Content-Type":"application/json"},method="POST")
     try:
         with urllib.request.urlopen(req,timeout=30) as response: result=json.loads(response.read(1_000_000).decode("utf-8"))
-        analysis=result["choices"][0]["message"]["content"].strip()
+        message_content=result["choices"][0]["message"].get("content")
+        if isinstance(message_content,list):
+            analysis="\n".join(str(part.get("text","")) for part in message_content if isinstance(part,dict) and part.get("type")=="text").strip()
+        else:
+            analysis=str(message_content or "").strip()
         if not analysis: raise ValueError("Empty AI response")
     except urllib.error.HTTPError:
         raise HTTPException(502,"The AI provider rejected the request. Check the configured API key and model.")
