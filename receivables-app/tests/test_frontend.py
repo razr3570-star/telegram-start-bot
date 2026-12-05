@@ -39,7 +39,7 @@ def test_large_invoice_files_can_be_attached_after_manual_entry():
     html = (Path(__file__).parents[1] / "static" / "index.html").read_text(encoding="utf-8")
     assert "PDFDataRangeTransport" in source
     assert "rangeChunkSize:65536" in source
-    assert "first "+pagesReviewed+" of "+totalPages+" pages" in source
+    assert 'first "+pagesReviewed+" of "+totalPages+" pages' in source
     assert "12*1024*1024" not in source
     assert "larger files attach after saving" in html
 
