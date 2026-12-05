@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 import os
 os.environ.setdefault("DATABASE_URL","sqlite:////tmp/receivables-test.db")
 os.environ.setdefault("SECRET_KEY","test-only-secret-key-that-is-long-enough")
+os.environ.setdefault("REQUIRE_EMAIL_VERIFICATION","false")
 from main import app, SessionLocal, User, LoginAttempt, Document, hash_password, validate_document_signature, totp_code
 
 def test_workspace_invoice_payment_task_and_reports():
@@ -395,3 +396,42 @@ def test_team_invitation_uses_smtp_when_configured(monkeypatch):
     assert response.json()["delivery"]=="email"
     assert sent and sent[0][0]==invitee
     assert response.json()["invite_url"] in sent[0][2]
+
+
+def test_email_verification_is_required_and_single_use(monkeypatch):
+    import main, re, uuid
+    sent=[]
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION","true")
+    monkeypatch.setattr(main,"email_delivery_configured",lambda:True)
+    monkeypatch.setattr(main,"send_transactional_email",lambda to,subject,body:sent.append((to,subject,body)))
+    email=f"verify-{uuid.uuid4().hex}@example.test"
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":csrf}
+    registered=client.post("/api/register",headers=headers,json={"name":"Verified Owner","email":email,"password":"verified-owner-long-password","workspace":"Verify Co"})
+    assert registered.status_code==200,registered.text
+    assert registered.json()["verification_required"] is True
+    assert client.get("/api/me").status_code==401
+    blocked=client.post("/api/login",headers=headers,json={"email":email,"password":"verified-owner-long-password"})
+    assert blocked.status_code==403
+    match=re.search(r"\?verify=([A-Za-z0-9_-]+)",sent[0][2])
+    assert match
+    verification=client.post("/api/auth/email-verification/confirm",headers=headers,json={"token":match.group(1)})
+    assert verification.status_code==200,verification.text
+    signed_in=client.post("/api/login",headers=headers,json={"email":email,"password":"verified-owner-long-password"})
+    assert signed_in.status_code==200,signed_in.text
+    replay=client.post("/api/auth/email-verification/confirm",headers=headers,json={"token":match.group(1)})
+    assert replay.status_code==400
+
+
+def test_registration_fails_closed_when_email_verification_has_no_smtp(monkeypatch):
+    import main, uuid
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION","true")
+    monkeypatch.setattr(main,"email_delivery_configured",lambda:False)
+    email=f"no-smtp-{uuid.uuid4().hex}@example.test"
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    response=client.post("/api/register",headers={"X-CSRF-Token":csrf},json={"name":"No SMTP","email":email,"password":"no-smtp-long-password"})
+    assert response.status_code==503
+    with SessionLocal() as db:
+        assert db.query(User).filter(User.email==email).first() is None
