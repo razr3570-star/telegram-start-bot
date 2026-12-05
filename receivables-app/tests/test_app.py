@@ -109,6 +109,13 @@ def test_viewer_role_cannot_create_invoices():
     assert denied.status_code==403
     denied_invite=client.post("/api/team/invitations",headers={"X-CSRF-Token":token},json={"email":"unauthorized@example.test","role":"member"})
     assert denied_invite.status_code==403
+    assert client.get("/api/invoices").status_code==200
+    denied_task=client.post("/api/tasks",headers={"X-CSRF-Token":token},json={"title":"Viewer task","due_date":"2026-12-10"})
+    assert denied_task.status_code==403
+    denied_payment=client.post("/api/payments",headers={"X-CSRF-Token":token},json={"invoice_id":1,"amount":"1","paid_on":"2026-12-05"})
+    assert denied_payment.status_code==403
+    denied_update=client.patch("/api/invoices/1",headers={"X-CSRF-Token":token},json={"notes":"unauthorized"})
+    assert denied_update.status_code==403
 
 
 
