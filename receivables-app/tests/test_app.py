@@ -193,3 +193,15 @@ def test_resolution_priorities_are_workspace_scoped_and_explainable():
     other_token=other.get("/api/csrf").json()["csrf"]
     other.post("/api/register",headers={"X-CSRF-Token":other_token},json={"name":"Isolated Owner","email":"priority-other@example.test","password":"priority-other-long-password","workspace":"Other Priority Co"})
     assert other.get("/api/resolution/priorities").json()["items"]==[]
+
+
+def test_registration_and_invitation_reject_malformed_emails():
+    client=TestClient(app,base_url="https://testserver")
+    token=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    bad_register=client.post("/api/register",headers=headers,json={"name":"Bad Email","email":"person@","password":"a-long-password-for-tests"})
+    assert bad_register.status_code==400
+    reg=client.post("/api/register",headers=headers,json={"name":"Invite Owner","email":"email-guard-owner@example.test","password":"email-guard-owner-long-password","workspace":"Email Guard"})
+    assert reg.status_code==200,reg.text
+    bad_invite=client.post("/api/team/invitations",headers=headers,json={"email":"broken@","role":"member"})
+    assert bad_invite.status_code==400
