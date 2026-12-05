@@ -368,3 +368,9 @@ def test_mfa_recovery_code_is_single_use():
     replay_csrf=replay.get("/api/csrf").json()["csrf"]
     rejected=replay.post("/api/login",headers={"X-CSRF-Token":replay_csrf},json={"email":"mfa-backup@example.test","password":"mfa-backup-long-password","totp":codes[0]})
     assert rejected.status_code==401
+
+
+def test_root_supports_head_for_platform_health_checks():
+    client=TestClient(app,base_url="https://testserver")
+    response=client.head("/")
+    assert response.status_code==200

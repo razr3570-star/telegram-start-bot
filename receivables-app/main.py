@@ -249,7 +249,7 @@ def suggest_blocker(text:str)->str:
 def invoice_json(i):
     today=date.today()
     return {"id":i.id,"invoice_number":i.invoice_number,"buyer_name":i.buyer_name,"amount":float(i.amount),"due_date":i.due_date.isoformat(),"days_overdue":max(0,(today-i.due_date).days),"blocker":i.blocker,"status":i.status,"notes":i.notes,"owner":i.owner}
-@app.get("/",response_class=HTMLResponse)
+@app.api_route("/",methods=["GET","HEAD"],response_class=HTMLResponse)
 def home(): return open("static/index.html",encoding="utf-8").read()
 @app.get("/health")
 def health(db:Session=Depends(db_session)):
