@@ -10,7 +10,8 @@ Early-access B2B receivables workflow application for manufacturers, wholesalers
 - Browser-side invoice intake assistance. Extracted fields are suggestions and require human review.
 - Buyer portfolio, payment register, partial-payment allocation, reconciliation and portfolio reports.
 - Resolution tasks, activity history and team member listing/owner-controlled role changes.
-- Transparent, workspace-scoped resolution priority queue with overdue, blocker, outstanding-balance, ownership and open-task signals. Scores are operational triage heuristics, not AI predictions or recovery guarantees.
+- Transparent, workspace-scoped resolution priority queue with overdue, blocker, outstanding-balance, ownership and open-task signals, plus blocker-specific next-action guidance. Scores are operational triage heuristics, not AI predictions or recovery guarantees.
+- Operations reporting for open/resolved invoices, unassigned exposure, task completion, overdue tasks, active-task coverage and blocker distribution.
 - Communication drafts for payment status, missing documents and disputes. Drafts are not sent automatically.
 - Private document storage integration using presigned uploads, workspace-scoped object keys and database metadata.
 - Uploaded documents remain quarantined until a ClamAV scan returns clean. Download is blocked unless scan status is clean.
