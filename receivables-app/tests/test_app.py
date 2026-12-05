@@ -25,7 +25,14 @@ def test_workspace_invoice_payment_task_and_reports():
     buyers=client.get("/api/buyers").json()["buyers"]
     assert buyers[0]["outstanding"]==600
     assert client.get("/api/tasks").json()["tasks"][0]["title"]=="Collect POD"
-    assert client.get("/api/reports/summary").json()["outstanding"]==600
+    summary=client.get("/api/reports/summary").json()
+    assert summary["outstanding"]==600
+    assert summary["open_invoice_count"]==1
+    assert summary["resolved_invoice_count"]==0
+    assert summary["unassigned_open_invoice_count"]==1
+    assert summary["task_total"]==1 and summary["task_open"]==1
+    assert summary["open_invoices_with_active_tasks"]==1
+    assert summary["resolution_task_coverage"]==100
     assert client.get("/api/team").json()["members"][0]["role"]=="owner"
     draft=client.post("/api/communications/draft",headers=headers,json={"invoice_id":inv.json()["id"],"purpose":"payment_status"})
     assert draft.status_code==200 and draft.json()["sent"] is False
