@@ -36,6 +36,7 @@ class User(Base):
     role:Mapped[str]=mapped_column(String(20),default="owner")
     mfa_secret:Mapped[Optional[str]]=mapped_column(String(64),nullable=True)
     mfa_pending_secret:Mapped[Optional[str]]=mapped_column(String(64),nullable=True)
+    mfa_recovery_hashes:Mapped[Optional[str]]=mapped_column(Text,nullable=True)
     mfa_enabled:Mapped[bool]=mapped_column(Boolean,default=False,nullable=False)
     session_version:Mapped[int]=mapped_column(Integer,default=0,nullable=False)
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
@@ -133,7 +134,7 @@ Base.metadata.create_all(engine)
 # Safe additive migration for existing production databases.
 with engine.begin() as conn:
     user_columns={c["name"] for c in inspect(conn).get_columns("users")}
-    additions={"mfa_secret":"VARCHAR(64)","mfa_pending_secret":"VARCHAR(64)","mfa_enabled":"BOOLEAN NOT NULL DEFAULT FALSE","session_version":"INTEGER NOT NULL DEFAULT 0"}
+    additions={"mfa_secret":"VARCHAR(64)","mfa_pending_secret":"VARCHAR(64)","mfa_recovery_hashes":"TEXT","mfa_enabled":"BOOLEAN NOT NULL DEFAULT FALSE","session_version":"INTEGER NOT NULL DEFAULT 0"}
     for column,ddl in additions.items():
         if column not in user_columns:
             conn.execute(text(f"ALTER TABLE users ADD COLUMN {column} {ddl}"))
@@ -189,6 +190,16 @@ def verify_totp(secret:str,code:str)->bool:
     if not secret or not re.fullmatch(r"\d{6}",str(code or "")): return False
     now=time.time()
     return any(hmac.compare_digest(totp_code(secret,now+step*30),str(code)) for step in (-1,0,1))
+
+def consume_mfa_recovery_code(user:User,code:str)->bool:
+    if not code or not user.mfa_recovery_hashes: return False
+    try: hashes=json.loads(user.mfa_recovery_hashes)
+    except Exception: return False
+    digest=hashlib.sha256(str(code).strip().upper().encode("utf-8")).hexdigest()
+    if digest not in hashes: return False
+    hashes.remove(digest)
+    user.mfa_recovery_hashes=json.dumps(hashes)
+    return True
 
 def email_delivery_configured()->bool:
     return bool(os.environ.get("SMTP_HOST") and os.environ.get("SMTP_FROM_EMAIL"))
@@ -283,9 +294,11 @@ def login(payload:dict,request:Request,db:Session=Depends(db_session)):
     if not u or not verify_password(password,u.password_hash):
         db.add(LoginAttempt(subject_hash=subject_hash,attempted_at=now)); db.commit()
         raise HTTPException(401,"Email or password is incorrect.")
-    if u.mfa_enabled and not verify_totp(u.mfa_secret or "",str(payload.get("totp",""))):
-        db.add(LoginAttempt(subject_hash=subject_hash,attempted_at=now)); db.commit()
-        raise HTTPException(401,"A valid six-digit authenticator code is required.")
+    if u.mfa_enabled:
+        supplied_code=str(payload.get("totp","")).strip()
+        if not verify_totp(u.mfa_secret or "",supplied_code) and not consume_mfa_recovery_code(u,supplied_code):
+            db.add(LoginAttempt(subject_hash=subject_hash,attempted_at=now)); db.commit()
+            raise HTTPException(401,"Enter a valid authenticator code or an unused recovery code.")
     db.query(LoginAttempt).filter(LoginAttempt.subject_hash==subject_hash).delete(synchronize_session=False)
     request.session.clear(); request.session["uid"]=u.id; request.session["sv"]=u.session_version
     log(db,u,None,"signed_in","Successful sign-in"); db.commit()
@@ -370,16 +383,21 @@ def mfa_setup(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)
 def mfa_confirm(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
     if not verify_totp(u.mfa_pending_secret or "",str(p.get("code",""))):
         raise HTTPException(400,"The authenticator code is not valid. Check the device time and try again.")
+    recovery_codes=[secrets.token_hex(5).upper() for _ in range(10)]
     u.mfa_secret=u.mfa_pending_secret; u.mfa_pending_secret=None; u.mfa_enabled=True
-    log(db,u,None,"mfa_enabled","TOTP two-step verification enabled")
+    u.mfa_recovery_hashes=json.dumps([hashlib.sha256(code.encode("utf-8")).hexdigest() for code in recovery_codes])
+    log(db,u,None,"mfa_enabled","TOTP two-step verification enabled; ten single-use recovery codes issued")
     db.commit()
-    return {"ok":True,"enabled":True}
+    return {"ok":True,"enabled":True,"recovery_codes":recovery_codes}
 
 @app.post("/api/security/mfa/disable")
 def mfa_disable(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)):
-    if not verify_password(str(p.get("password","")),u.password_hash) or not verify_totp(u.mfa_secret or "",str(p.get("code",""))):
-        raise HTTPException(403,"Current password and a valid authenticator code are required.")
-    u.mfa_enabled=False; u.mfa_secret=None; u.mfa_pending_secret=None
+    if not verify_password(str(p.get("password","")),u.password_hash):
+        raise HTTPException(403,"Your current password is required.")
+    supplied_code=str(p.get("code","")).strip()
+    if not verify_totp(u.mfa_secret or "",supplied_code) and not consume_mfa_recovery_code(u,supplied_code):
+        raise HTTPException(403,"A valid authenticator or unused recovery code is required.")
+    u.mfa_enabled=False; u.mfa_secret=None; u.mfa_pending_secret=None; u.mfa_recovery_hashes=None
     log(db,u,None,"mfa_disabled","TOTP two-step verification disabled")
     db.commit()
     return {"ok":True,"enabled":False}

@@ -39,3 +39,9 @@ def test_large_invoice_files_can_be_attached_after_manual_entry():
     html = (Path(__file__).parents[1] / "static" / "index.html").read_text(encoding="utf-8")
     assert "attach the original in the invoice document vault" in source
     assert "larger files attach after saving" in html
+
+
+def test_mfa_recovery_codes_are_presented_once_in_security_ui():
+    source = (Path(__file__).parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+    assert "Save these ten single-use recovery codes now" in source
+    assert "copyMfaRecovery" in source

@@ -341,3 +341,30 @@ def test_large_document_metadata_supports_files_above_two_gibibytes(monkeypatch)
     with SessionLocal() as db:
         document=db.query(Document).filter(Document.filename=="large.pdf").one()
         assert document.size_bytes==size
+
+
+def test_mfa_recovery_code_is_single_use():
+    import base64
+    import main
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":csrf}
+    reg=client.post("/api/register",headers=headers,json={"name":"MFA Backup Owner","email":"mfa-backup@example.test","password":"mfa-backup-long-password","workspace":"MFA Backup Co"})
+    assert reg.status_code==200,reg.text
+    secret=base64.b32encode(b"mfa-recovery-test-key").decode("ascii").rstrip("=")
+    with SessionLocal() as db:
+        user=db.query(User).filter(User.email=="mfa-backup@example.test").one()
+        user.mfa_pending_secret=secret
+        db.commit()
+    enabled=client.post("/api/security/mfa/confirm",headers=headers,json={"code":main.totp_code(secret)})
+    assert enabled.status_code==200,enabled.text
+    codes=enabled.json()["recovery_codes"]
+    assert len(codes)==10
+    fresh=TestClient(app,base_url="https://testserver")
+    fresh_csrf=fresh.get("/api/csrf").json()["csrf"]
+    login=fresh.post("/api/login",headers={"X-CSRF-Token":fresh_csrf},json={"email":"mfa-backup@example.test","password":"mfa-backup-long-password","totp":codes[0]})
+    assert login.status_code==200,login.text
+    replay=TestClient(app,base_url="https://testserver")
+    replay_csrf=replay.get("/api/csrf").json()["csrf"]
+    rejected=replay.post("/api/login",headers={"X-CSRF-Token":replay_csrf},json={"email":"mfa-backup@example.test","password":"mfa-backup-long-password","totp":codes[0]})
+    assert rejected.status_code==401

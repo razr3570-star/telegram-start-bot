@@ -6,7 +6,7 @@ Early-access B2B receivables workflow application for manufacturers, wholesalers
 
 - Workspace registration and sign-in; workspace-scoped invoice, payment, task, activity and document records.
 - Scrypt password hashing (12–128 character passwords), signed HTTP-only session cookie, CSRF double-submit token, security headers and database-backed login throttling (10 failed attempts per 15-minute IP/email fingerprint window).
-- Optional TOTP two-step verification with password re-check for enrollment, authenticator-code checks at sign-in and account-wide session revocation after password reset.
+- Optional TOTP two-step verification with password re-check for enrollment, authenticator-code checks at sign-in, ten single-use recovery codes and account-wide session revocation after password reset.
 - One-time password-reset links (30-minute expiry, single use, rate limited) delivered through configured SMTP. Recovery is deliberately unavailable until a real SMTP sender is configured.
 - Optional AI portfolio review using anonymized aggregate metrics only. Buyer names, invoice numbers, notes and documents are not sent to the AI provider. The explainable priority queue continues to work without an AI key.
 - Invoice register with create/update/search, CSV import/export and rules-based blocker suggestions.

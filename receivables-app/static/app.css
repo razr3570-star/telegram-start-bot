@@ -341,3 +341,5 @@ dialog{padding:28px}
 #passwordResetDialog form,#passwordResetConfirmDialog form{display:grid;gap:12px}
 #passwordResetDialog input,#passwordResetConfirmDialog input{padding:13px;border:1px solid #dcded5;border-radius:7px}
 @media(max-width:650px){.ai-review-card{padding:16px}.security-card{padding:16px}}
+
+.mfa-recovery-codes{white-space:pre-wrap;line-height:1.9;padding:14px;background:#f1efe8;border-radius:8px;letter-spacing:1px;}
