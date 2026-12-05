@@ -374,3 +374,20 @@ def test_root_supports_head_for_platform_health_checks():
     client=TestClient(app,base_url="https://testserver")
     response=client.head("/")
     assert response.status_code==200
+
+
+def test_team_invitation_uses_smtp_when_configured(monkeypatch):
+    import main
+    sent=[]
+    monkeypatch.setattr(main,"email_delivery_configured",lambda:True)
+    monkeypatch.setattr(main,"send_transactional_email",lambda to,subject,body:sent.append((to,subject,body)))
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":csrf}
+    reg=client.post("/api/register",headers=headers,json={"name":"Invite Owner","email":"invite-owner@example.test","password":"invite-owner-long-password","workspace":"Invite Co"})
+    assert reg.status_code==200,reg.text
+    response=client.post("/api/team/invitations",headers=headers,json={"email":"new-member@example.test","role":"member"})
+    assert response.status_code==200,response.text
+    assert response.json()["delivery"]=="email"
+    assert sent and sent[0][0]=="new-member@example.test"
+    assert response.json()["invite_url"] in sent[0][2]

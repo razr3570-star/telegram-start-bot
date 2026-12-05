@@ -727,7 +727,16 @@ def create_team_invitation(p:dict,request:Request,u:User=Depends(current_user),d
     token=secrets.token_urlsafe(32)
     invite=TeamInvitation(workspace_id=u.workspace_id,email=email,role=role,token_hash=hashlib.sha256(token.encode()).hexdigest(),expires_at=datetime.now(timezone.utc)+timedelta(days=7),created_by=u.id)
     db.add(invite); log(db,u,None,"team_invitation_created",f"Invitation prepared for {email} ({role})"); db.commit()
-    return {"ok":True,"email":email,"role":role,"invite_url":str(request.base_url).rstrip("/")+"/?invite="+token,"expires_at":invite.expires_at.isoformat(),"delivery":"manual_share"}
+    invite_url=str(request.base_url).rstrip("/")+"/?invite="+token
+    delivery="manual_share"
+    if email_delivery_configured():
+        workspace=db.get(Workspace,u.workspace_id)
+        try:
+            send_transactional_email(email,f"Invitation to join {workspace.name if workspace else 'an INVOSIGHT workspace'}",f"You have been invited to join {workspace.name if workspace else 'an INVOSIGHT workspace'} as {role}. This secure invitation link expires in 7 days.\n\n{invite_url}\n\nIf you were not expecting this invitation, ignore this email.")
+            delivery="email"
+        except Exception:
+            delivery="manual_share"
+    return {"ok":True,"email":email,"role":role,"invite_url":invite_url,"expires_at":invite.expires_at.isoformat(),"delivery":delivery}
 @app.get("/api/team/invitations/preview/{token}")
 def preview_team_invitation(token:str,db:Session=Depends(db_session)):
     token_hash=hashlib.sha256(token.encode()).hexdigest()
