@@ -56,3 +56,10 @@ def test_large_pdf_extraction_uses_range_reads_and_caps_auto_fill_pages():
     assert "disableStream:true" in source
     assert "Math.min(totalPages,20)" in source
     assert "await doc.destroy()" in source
+
+def test_frontend_handles_email_verification_links_and_resend():
+    source = (Path(__file__).parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+    assert 'get("verify")' in source
+    assert "/api/auth/email-verification/confirm" in source
+    assert "/api/auth/email-verification/resend" in source
+    assert "Resend verification email" in source
