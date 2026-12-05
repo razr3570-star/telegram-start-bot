@@ -586,6 +586,65 @@ def communication_draft(p:dict,u:User=Depends(current_user),db:Session=Depends(d
         body=f"Hello {buyer},\n\nThis is a courteous follow-up regarding invoice {number} for {amount}. Could you please share the current approval or payment status and the expected payment date? If the invoice is awaiting any document or clarification, please let us know so we can assist.\n\nRegards,\nAccounts Receivable Team"
     log(db,u,i,"communication_draft_created",f"Prepared {purpose} follow-up draft for {buyer}"); db.commit()
     return {"subject":subject,"body":body,"approval_required":True,"sent":False}
+@app.get("/api/resolution/priorities")
+def resolution_priorities(limit:int=20,u:User=Depends(current_user),db:Session=Depends(db_session)):
+    """Transparent rules-based work queue; not a prediction of payment or recovery."""
+    limit=max(1,min(limit,100))
+    paid_sub=select(Payment.invoice_id.label("invoice_id"),func.sum(Payment.amount).label("paid")).where(Payment.workspace_id==u.workspace_id).group_by(Payment.invoice_id).subquery()
+    rows=db.execute(
+        select(Invoice,func.coalesce(paid_sub.c.paid,0).label("paid"))
+        .outerjoin(paid_sub,paid_sub.c.invoice_id==Invoice.id)
+        .where(Invoice.workspace_id==u.workspace_id)
+        .order_by(Invoice.due_date.asc())
+        .limit(1000)
+    ).all()
+    today=date.today()
+    blocker_weights={
+        "PO mismatch":22,"Quality dispute":20,"Missing POD":18,"Missing GRN":18,
+        "Invoice mismatch":16,"Short payment":15,"Buyer approval":12,
+        "Payment allocation":10,"Unclassified":8,"No blocker logged":5,
+    }
+    next_actions={
+        "Missing POD":"Request signed proof of delivery and attach it to the invoice.",
+        "Missing GRN":"Ask the buyer to confirm goods receipt and share the GRN.",
+        "PO mismatch":"Compare the purchase order, invoice lines and approved quantities.",
+        "Quality dispute":"Collect the rejection details and supporting quality evidence.",
+        "Short payment":"Reconcile deductions against remittance advice and the invoice balance.",
+        "Buyer approval":"Confirm the buyer-side approver and the outstanding approval step.",
+        "Invoice mismatch":"Compare invoice, tax and purchase-order details; correct only after review.",
+        "Payment allocation":"Match unidentified receipts to bank references and open invoices.",
+        "Unclassified":"Review the invoice notes and record the actual payment blocker.",
+        "No blocker logged":"Confirm whether any operational issue is holding this invoice.",
+    }
+    result=[]
+    for invoice,paid in rows:
+        balance=max(Decimal("0"),Decimal(invoice.amount)-Decimal(paid or 0))
+        if balance<=0 or invoice.status.lower() in {"paid","closed"}:
+            continue
+        overdue=max(0,(today-invoice.due_date).days)
+        blocker=invoice.blocker or "Unclassified"
+        overdue_score=35 if overdue>=90 else 28 if overdue>=60 else 20 if overdue>=30 else 12 if overdue>0 else 0
+        blocker_score=blocker_weights.get(blocker,8)
+        amount_score=min(20,max(0,int(Decimal(str(balance)).log10()*4))) if balance>0 else 0
+        owner_score=5 if not (invoice.owner or "").strip() else 0
+        open_task=db.scalar(select(Task.id).where(Task.workspace_id==u.workspace_id,Task.invoice_id==invoice.id,Task.status.notin_(["Done","Cancelled"])).limit(1))
+        task_score=10 if not open_task else 0
+        score=min(100,overdue_score+blocker_score+amount_score+owner_score+task_score)
+        reasons=[]
+        if overdue: reasons.append(f"{overdue} days overdue")
+        if blocker not in {"","Unclassified","No blocker logged"}: reasons.append(f"Recorded blocker: {blocker}")
+        if not (invoice.owner or "").strip(): reasons.append("No owner assigned")
+        if not open_task: reasons.append("No open resolution task")
+        result.append({
+            "invoice_id":invoice.id,"invoice_number":invoice.invoice_number,"buyer_name":invoice.buyer_name,
+            "outstanding":float(balance),"due_date":invoice.due_date.isoformat(),"days_overdue":overdue,
+            "blocker":blocker,"owner":invoice.owner,"status":invoice.status,"priority_score":score,
+            "priority_band":"Critical" if score>=75 else "High" if score>=55 else "Normal",
+            "reasons":reasons,"recommended_next_action":next_actions.get(blocker,"Review the invoice and record the next evidence-led action.")
+        })
+    result.sort(key=lambda item:(-item["priority_score"],-item["outstanding"],item["due_date"]))
+    return {"items":result[:limit],"scoring_note":"Transparent operational triage heuristic. Scores prioritize review; they are not AI predictions, credit assessments or guarantees of recovery."}
+
 @app.get("/api/buyers")
 def buyers(u:User=Depends(current_user),db:Session=Depends(db_session)):
     rows=db.execute(select(Invoice.buyer_name,func.count(Invoice.id),func.coalesce(func.sum(Invoice.amount),0)).where(Invoice.workspace_id==u.workspace_id).group_by(Invoice.buyer_name).order_by(func.sum(Invoice.amount).desc()).limit(500)).all()
