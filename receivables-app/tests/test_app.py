@@ -148,6 +148,7 @@ def test_document_signature_validation_rejects_mime_spoofing():
     assert not validate_document_signature("application/octet-stream", b"anything")
 
 def test_owner_can_create_single_use_invitation_and_member_can_accept():
+    import uuid
     from urllib.parse import urlparse, parse_qs
     client=TestClient(app,base_url="https://testserver")
     token=client.get("/api/csrf").json()["csrf"]
