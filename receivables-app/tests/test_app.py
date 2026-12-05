@@ -154,20 +154,20 @@ def test_owner_can_create_single_use_invitation_and_member_can_accept():
     headers={"X-CSRF-Token":token}
     reg=client.post("/api/register",headers=headers,json={"name":"Invite Owner","email":"invite-owner@example.test","password":"invite-owner-long-password","workspace":"Invite Co"})
     assert reg.status_code==200,reg.text
-    created=client.post("/api/team/invitations",headers=headers,json={"email":"new-member@example.test","role":"member"})
+    created=client.post("/api/team/invitations",headers=headers,json={"email":"smtp-new-member@example.test","role":"member"})
     assert created.status_code==200,created.text
     invite_token=parse_qs(urlparse(created.json()["invite_url"]).query)["invite"][0]
     preview=client.get("/api/team/invitations/preview/"+invite_token)
     assert preview.status_code==200
     assert preview.json()["workspace"]=="Invite Co"
-    assert preview.json()["email"]=="new-member@example.test"
-    accepted=client.post("/api/team/invitations/accept",headers=headers,json={"token":invite_token,"name":"New Member","email":"new-member@example.test","password":"new-member-long-password"})
+    assert preview.json()["email"]=="smtp-new-member@example.test"
+    accepted=client.post("/api/team/invitations/accept",headers=headers,json={"token":invite_token,"name":"New Member","email":"smtp-new-member@example.test","password":"new-member-long-password"})
     assert accepted.status_code==200,accepted.text
     assert accepted.json()["user"]["workspace"]=="Invite Co"
     with SessionLocal() as db:
-        member=db.query(User).filter(User.email=="new-member@example.test").one()
+        member=db.query(User).filter(User.email=="smtp-new-member@example.test").one()
         assert member.role=="member"
-    again=client.post("/api/team/invitations/accept",headers=headers,json={"token":invite_token,"name":"New Member","email":"new-member@example.test","password":"new-member-long-password"})
+    again=client.post("/api/team/invitations/accept",headers=headers,json={"token":invite_token,"name":"New Member","email":"smtp-new-member@example.test","password":"new-member-long-password"})
     assert again.status_code==404
 
 
@@ -386,8 +386,8 @@ def test_team_invitation_uses_smtp_when_configured(monkeypatch):
     headers={"X-CSRF-Token":csrf}
     reg=client.post("/api/register",headers=headers,json={"name":"Invite Owner","email":"invite-owner@example.test","password":"invite-owner-long-password","workspace":"Invite Co"})
     assert reg.status_code==200,reg.text
-    response=client.post("/api/team/invitations",headers=headers,json={"email":"new-member@example.test","role":"member"})
+    response=client.post("/api/team/invitations",headers=headers,json={"email":"smtp-new-member@example.test","role":"member"})
     assert response.status_code==200,response.text
     assert response.json()["delivery"]=="email"
-    assert sent and sent[0][0]=="new-member@example.test"
+    assert sent and sent[0][0]=="smtp-new-member@example.test"
     assert response.json()["invite_url"] in sent[0][2]
