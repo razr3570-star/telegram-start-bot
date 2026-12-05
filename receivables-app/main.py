@@ -654,6 +654,7 @@ def resolution_priorities(limit:int=20,u:User=Depends(current_user),db:Session=D
             "outstanding":float(balance),"due_date":invoice.due_date.isoformat(),"days_overdue":overdue,
             "blocker":blocker,"owner":invoice.owner,"status":invoice.status,"priority_score":score,
             "priority_band":"Critical" if score>=75 else "High" if score>=55 else "Normal",
+            "priority_components":{"overdue":overdue_score,"blocker":blocker_score,"amount":amount_score,"unassigned_owner":owner_score,"no_active_task":task_score},
             "reasons":reasons,"recommended_next_action":next_actions.get(blocker,"Review the invoice and record the next evidence-led action.")
         })
     result.sort(key=lambda item:(-item["priority_score"],-item["outstanding"],item["due_date"]))
