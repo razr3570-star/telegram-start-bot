@@ -167,3 +167,29 @@ def test_password_length_is_bounded_for_authentication():
     assert "128" in rejected_register.json()["detail"]
     rejected_login=client.post("/api/login",headers=headers,json={"email":"nobody@example.test","password":too_long})
     assert rejected_login.status_code==400
+
+
+def test_resolution_priorities_are_workspace_scoped_and_explainable():
+    client=TestClient(app,base_url="https://testserver")
+    token=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":token}
+    reg=client.post("/api/register",headers=headers,json={"name":"Priority Owner","email":"priority-owner@example.test","password":"priority-owner-long-password","workspace":"Priority Co"})
+    assert reg.status_code==200,reg.text
+    overdue=client.post("/api/invoices",headers=headers,json={"invoice_number":"PRI-OVERDUE","buyer_name":"Buyer A","amount":"250000","due_date":"2026-10-01","blocker":"Missing POD"})
+    assert overdue.status_code==200,overdue.text
+    current=client.post("/api/invoices",headers=headers,json={"invoice_number":"PRI-CURRENT","buyer_name":"Buyer B","amount":"1000","due_date":"2026-12-20","blocker":"Unclassified","owner":"Asha"})
+    assert current.status_code==200,current.text
+    priorities=client.get("/api/resolution/priorities?limit=5")
+    assert priorities.status_code==200,priorities.text
+    data=priorities.json()
+    assert len(data["items"])==2
+    assert data["items"][0]["invoice_number"]=="PRI-OVERDUE"
+    assert data["items"][0]["priority_score"]>data["items"][1]["priority_score"]
+    assert "90" not in data["items"][0]["recommended_next_action"]
+    assert data["items"][0]["reasons"]
+    assert "not AI predictions" in data["scoring_note"]
+    assert client.get("/api/resolution/priorities?limit=1000").json()["items"]
+    other=TestClient(app,base_url="https://testserver")
+    other_token=other.get("/api/csrf").json()["csrf"]
+    other.post("/api/register",headers={"X-CSRF-Token":other_token},json={"name":"Isolated Owner","email":"priority-other@example.test","password":"priority-other-long-password","workspace":"Other Priority Co"})
+    assert other.get("/api/resolution/priorities").json()["items"]==[]
