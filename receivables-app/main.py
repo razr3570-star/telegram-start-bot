@@ -391,13 +391,14 @@ def report_summary(u:User=Depends(current_user),db:Session=Depends(db_session)):
     task_open=db.scalar(select(func.count(Task.id)).where(Task.workspace_id==u.workspace_id,Task.status.notin_(["Done","Cancelled"]))) or 0
     task_overdue=db.scalar(select(func.count(Task.id)).where(Task.workspace_id==u.workspace_id,Task.status.notin_(["Done","Cancelled"]),Task.due_date<today)) or 0
     active_task_invoice_ids=set(db.scalars(select(Task.invoice_id).where(Task.workspace_id==u.workspace_id,Task.invoice_id.is_not(None),Task.status.notin_(["Done","Cancelled"]))))
-    assigned=sum(1 for x in open_items if x.get("owner","").strip()) if open_items and "owner" in open_items[0] else 0
     blocker_counts={}
     for item in open_items:
         blocker=item["blocker"] or "Unclassified"
         blocker_counts[blocker]=blocker_counts.get(blocker,0)+1
     open_with_tasks=sum(1 for item in open_items if item["invoice_id"] in active_task_invoice_ids)
-    return {"generated_at":datetime.now(timezone.utc).isoformat(),"invoice_count":len(recon["items"]),"gross_invoiced":recon["invoice_total"],"cash_received":recon["paid_total"],"outstanding":recon["balance_total"],"overdue_count":len(overdue),"overdue_value":sum(x["balance"] for x in overdue),"collection_rate":round(recon["paid_total"]/recon["invoice_total"]*100,2) if recon["invoice_total"] else 0,"open_invoice_count":len(open_items),"resolved_invoice_count":len(recon["items"])-len(open_items),"task_total":task_total,"task_open":task_open,"task_done":task_done,"task_overdue":task_overdue,"task_completion_rate":round(task_done/task_total*100,2) if task_total else 0,"open_invoices_with_active_tasks":open_with_tasks,"resolution_task_coverage":round(open_with_tasks/len(open_items)*100,2) if open_items else 100,"blocker_distribution":blocker_counts}
+    open_invoice_ids={item["invoice_id"] for item in open_items}
+    unassigned_open=sum(1 for invoice_id,owner in db.execute(select(Invoice.id,Invoice.owner).where(Invoice.workspace_id==u.workspace_id)).all() if invoice_id in open_invoice_ids and not (owner or "").strip())
+    return {"generated_at":datetime.now(timezone.utc).isoformat(),"invoice_count":len(recon["items"]),"gross_invoiced":recon["invoice_total"],"cash_received":recon["paid_total"],"outstanding":recon["balance_total"],"overdue_count":len(overdue),"overdue_value":sum(x["balance"] for x in overdue),"collection_rate":round(recon["paid_total"]/recon["invoice_total"]*100,2) if recon["invoice_total"] else 0,"open_invoice_count":len(open_items),"resolved_invoice_count":len(recon["items"])-len(open_items),"unassigned_open_invoice_count":unassigned_open,"task_total":task_total,"task_open":task_open,"task_done":task_done,"task_overdue":task_overdue,"task_completion_rate":round(task_done/task_total*100,2) if task_total else 0,"open_invoices_with_active_tasks":open_with_tasks,"resolution_task_coverage":round(open_with_tasks/len(open_items)*100,2) if open_items else 100,"blocker_distribution":blocker_counts}
 
 STORAGE_ENDPOINT=os.environ.get("NEON_STORAGE_ENDPOINT","")
 STORAGE_REGION=os.environ.get("NEON_STORAGE_REGION","ap-southeast-1")
