@@ -348,7 +348,7 @@ def reconciliation(u:User=Depends(current_user),db:Session=Depends(db_session)):
     for i in invoices:
         paid=db.scalar(select(func.coalesce(func.sum(Payment.amount),0)).where(Payment.invoice_id==i.id,Payment.workspace_id==u.workspace_id)) or Decimal("0")
         balance=max(Decimal("0"),i.amount-paid)
-        result.append({"invoice_id":i.id,"invoice_number":i.invoice_number,"buyer_name":i.buyer_name,"invoice_amount":float(i.amount),"paid":float(paid),"balance":float(balance),"status":i.status,"due_date":i.due_date.isoformat()})
+        result.append({"invoice_id":i.id,"invoice_number":i.invoice_number,"buyer_name":i.buyer_name,"invoice_amount":float(i.amount),"paid":float(paid),"balance":float(balance),"status":i.status,"due_date":i.due_date.isoformat(),"blocker":i.blocker,"owner":i.owner})
     return {"items":result,"invoice_total":sum(x["invoice_amount"] for x in result),"paid_total":sum(x["paid"] for x in result),"balance_total":sum(x["balance"] for x in result)}
 @app.get("/api/tasks")
 def list_tasks(u:User=Depends(current_user),db:Session=Depends(db_session)):
