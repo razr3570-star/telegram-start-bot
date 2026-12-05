@@ -7,10 +7,11 @@ Early-access B2B receivables workflow application for manufacturers, wholesalers
 - Workspace registration and sign-in; workspace-scoped invoice, payment, task, activity and document records.
 - Scrypt password hashing (12–128 character passwords), signed HTTP-only session cookie, CSRF double-submit token, security headers and database-backed login throttling (10 failed attempts per 15-minute IP/email fingerprint window).
 - Optional TOTP two-step verification with password re-check for enrollment, authenticator-code checks at sign-in, ten single-use recovery codes and account-wide session revocation after password reset.
-- One-time password-reset links (30-minute expiry, single use, rate limited) delivered through configured SMTP. Recovery is deliberately unavailable until a real SMTP sender is configured.
-- Optional AI portfolio review using anonymized aggregate metrics only. Buyer names, invoice numbers, notes and documents are not sent to the AI provider. The explainable priority queue continues to work without an AI key.
+- One-time password-reset links (30-minute expiry, single use, rate limited) delivered through configured SMTP.
+- Email verification with hashed, expiring, single-use verification tokens; new registrations and invitation acceptance require verification by default. Existing accounts are migrated as verified. Registration is intentionally blocked until SMTP is configured.
+- Optional AI portfolio review using anonymized aggregate metrics only. Buyer names, invoice numbers, notes and documents are not sent to the AI provider. Supports the Neon AI Gateway or an OpenAI-compatible endpoint; credentials and usage funding still need to be configured. The explainable priority queue continues to work without an AI key.
 - Invoice register with create/update/search, CSV import/export and rules-based blocker suggestions.
-- Browser-side invoice intake assistance for PDF/image files up to 12 MB. Extracted fields are suggestions and require human review. Larger files can be attached after saving the invoice through the private document vault.
+- Browser-side invoice intake assistance for PDF/image files. PDF.js reads large PDFs through byte-range slices rather than copying the entire file into one browser memory buffer; auto-fill reviews up to the first 20 pages, and scanned pages use browser OCR. Extracted fields are suggestions and require human review. The original document can be attached through the private document vault (up to 5 GB per file).
 - Buyer portfolio, payment register, partial-payment allocation, reconciliation and portfolio reports.
 - Resolution tasks, activity history and team member listing/owner-controlled role changes.
 - Transparent, workspace-scoped resolution priority queue with overdue, blocker, outstanding-balance, ownership and open-task signals, plus blocker-specific next-action guidance. Scores are operational triage heuristics, not AI predictions or recovery guarantees.
@@ -31,13 +32,13 @@ This is an early-access application, **not an audited production finance platfor
 - ClamAV is optional and is not deployed/configured by the application deployment by default. Without `CLAMD_HOST`, files remain quarantined and cannot be downloaded.
 - The document scan path requires a reachable, secured ClamAV service. Do not expose an unauthenticated ClamAV TCP port to the public internet.
 - Presigned document uploads are direct-to-object-storage. The completion step checks file signatures against the declared MIME type for supported formats, but this does not replace malware scanning, content-disarm/reconstruction, or deeper file validation.
-- Email verification is not implemented. Password recovery and optional two-step verification are implemented in code, but recovery email delivery is unavailable until SMTP settings are configured. Owners can create expiring single-use invitation links; configured SMTP sends them automatically, otherwise links are shared manually.
-- AI portfolio review is optional and requires a separately configured OpenAI API key and paid API usage. Without it, the application only provides transparent rules-based prioritization; do not describe that heuristic as AI.
+- Email verification, password recovery and optional two-step verification are implemented. Email verification is required for new registrations by default, but verification, password-reset and automatic invitation emails remain unavailable until SMTP settings are configured. Invitation links remain single-use and expire after 7 days; without SMTP they can be created for manual sharing, but new invitees cannot complete verification until email delivery is available.
+- AI portfolio review is optional and requires either a Neon AI Gateway credential or an OpenAI-compatible API credential. Provider usage may incur charges. Without it, the application only provides transparent rules-based prioritization; do not describe that heuristic as AI.
 - Email/WhatsApp sending, accounting/bank integrations and automatic payment collection are not implemented. Communication endpoints only generate drafts.
 - Login throttling is persisted in PostgreSQL and shared across app instances using the same database. It uses an IP/email fingerprint; production concurrency and abuse-resilience still need independent review.
 - Automated backup scheduling and a verified restore drill have not been completed. A snapshot alone is not a tested recovery plan.
 - No independent penetration test, formal privacy/legal contract package, compliance assessment or service-level commitment has been completed.
-- Neon automatic snapshot scheduling and branch protection are unavailable on the current project plan. A dated no-compute safety branch exists, but it is not an automated backup schedule or a tested restore plan.
+- Neon automatic snapshot scheduling and branch protection are unavailable on the current project plan. Dated no-compute safety branches exist, but they are not an automated backup schedule or a tested restore plan.
 - The app UI uses in-app status notices and confirmation/input dialogs instead of browser alert/prompt dialogs. Billing and customer self-service plan management are intentionally out of scope for this work.
 - No live customer pilot or paid-customer validation is implied by the existence of the application.
 
@@ -47,8 +48,10 @@ This is an early-access application, **not an audited production finance platfor
 - `SECRET_KEY`: long, random secret used to sign sessions.
 - `NEON_STORAGE_ENDPOINT`, `NEON_STORAGE_REGION`, `NEON_STORAGE_BUCKET`, `NEON_STORAGE_ACCESS_KEY`, `NEON_STORAGE_SECRET_KEY`: private S3-compatible object storage configuration.
 - `CLAMD_HOST` and optionally `CLAMD_PORT`: private ClamAV network service. Leave unset until a secured scanner is actually deployed.
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_USE_STARTTLS`, `SMTP_USE_SSL`, and optionally `PUBLIC_APP_URL`: outbound transactional email for password recovery.
-- `OPENAI_API_KEY` and optionally `OPENAI_MODEL`: optional anonymized aggregate portfolio review (default model: `gpt-4o-mini`). This may incur external API charges.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_USE_STARTTLS`, `SMTP_USE_SSL`, and `PUBLIC_APP_URL`: outbound transactional email for verification, password recovery and invitations.
+- `REQUIRE_EMAIL_VERIFICATION`: defaults to `true`; set to `false` only for controlled local tests, never as a workaround for missing production email.
+- `NEON_AI_GATEWAY_TOKEN` and `NEON_AI_GATEWAY_BASE_URL`, or `OPENAI_API_KEY` and optionally `OPENAI_BASE_URL`: optional AI provider credentials. Neon chat completions use the branch gateway host with `/v1` appended.
+- `OPENAI_MODEL`: optional model identifier for anonymized aggregate portfolio review (default: `gpt-4o-mini`). This may incur external API charges.
 
 Never commit credentials or place them in client-side code. Use least-privilege database and object-storage credentials.
 
