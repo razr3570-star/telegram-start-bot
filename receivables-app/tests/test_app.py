@@ -498,6 +498,7 @@ def test_ai_portfolio_analysis_uses_only_anonymized_aggregates(monkeypatch):
     monkeypatch.setenv("NEON_AI_GATEWAY_TOKEN","test-gateway-token")
     monkeypatch.setenv("NEON_AI_GATEWAY_BASE_URL","https://gateway.example.test")
     monkeypatch.delenv("OPENAI_API_KEY",raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL",raising=False)
     captured={}
 
     class FakeResponse:
