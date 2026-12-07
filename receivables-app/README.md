@@ -45,9 +45,9 @@ This is an early-access application, **not an audited production finance platfor
 - AI portfolio review is optional and requires either a Neon AI Gateway credential or an OpenAI-compatible API credential. Provider usage may incur charges. Without it, the application only provides transparent rules-based prioritization; do not describe that heuristic as AI.
 - Email/WhatsApp sending, accounting/bank integrations and automatic payment collection are not implemented. Communication endpoints only generate drafts.
 - Login throttling is persisted in PostgreSQL and shared across app instances using the same database. It uses an IP/email fingerprint; production concurrency and abuse-resilience still need independent review.
-- Automated backup scheduling and a verified restore drill have not been completed. A snapshot alone is not a tested recovery plan.
+- Automated backup scheduling is not enabled on the current Neon project plan. A manual production snapshot and isolated restore drill were completed on 7 December 2026; this verifies a recovery point but does not provide recurring backups.
 - No independent penetration test, formal privacy/legal contract package, compliance assessment or service-level commitment has been completed.
-- Neon automatic snapshot scheduling and branch protection are unavailable on the current project plan. Dated no-compute safety branches exist, but they are not an automated backup schedule or a tested restore plan.
+- Neon automatic snapshot scheduling and branch protection are unavailable on the current project plan. A dated manual snapshot and a separately restored validation branch are retained; recurring backups remain unconfigured.
 - The app UI uses in-app status notices and confirmation/input dialogs instead of browser alert/prompt dialogs. Billing and customer self-service plan management are intentionally out of scope for this work.
 - No live customer pilot or paid-customer validation is implied by the existence of the application.
 
