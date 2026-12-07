@@ -344,6 +344,8 @@ def test_large_document_metadata_supports_files_above_two_gibibytes(monkeypatch)
     with SessionLocal() as db:
         document=db.query(Document).filter(Document.filename=="large.pdf").one()
         assert document.size_bytes==size
+    too_large=client.post("/api/documents/presign",headers=headers,json={"invoice_id":invoice.json()["id"],"filename":"too-large.pdf","content_type":"application/pdf","size_bytes":size+1})
+    assert too_large.status_code==413
 
 
 def test_mfa_recovery_code_is_single_use():
@@ -435,3 +437,115 @@ def test_registration_fails_closed_when_email_verification_has_no_smtp(monkeypat
     assert response.status_code==503
     with SessionLocal() as db:
         assert db.query(User).filter(User.email==email).first() is None
+
+
+def test_document_upload_requires_clean_clamav_scan_before_download(monkeypatch):
+    import io, sys, types, main
+    payload=b"%PDF-1.7 test document"
+
+    class FakeStorage:
+        def generate_presigned_url(self,*args,**kwargs):
+            return "https://storage.example.test/document"
+        def head_object(self,**kwargs):
+            return {"ContentLength":len(payload),"ContentType":"application/pdf"}
+        def get_object(self,**kwargs):
+            return {"Body":io.BytesIO(payload)}
+
+    scan_results=iter(["OK","FOUND"])
+    class FakeClamd:
+        def ping(self):
+            return "PONG"
+        def instream(self,stream):
+            assert stream.read()==payload
+            status=next(scan_results)
+            return {"stream":(status,"test result")}
+
+    monkeypatch.setenv("CLAMD_HOST","clamd.internal")
+    monkeypatch.setattr(main,"storage_client",lambda:FakeStorage())
+    monkeypatch.setitem(sys.modules,"clamd",types.SimpleNamespace(ClamdNetworkSocket=lambda **kwargs:FakeClamd()))
+
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":csrf}
+    reg=client.post("/api/register",headers=headers,json={"name":"Scan Owner","email":"scan-owner@example.test","password":"scan-owner-long-password","workspace":"Scan Co"})
+    assert reg.status_code==200,reg.text
+    invoice=client.post("/api/invoices",headers=headers,json={"invoice_number":"SCAN-1","buyer_name":"Buyer","amount":"1000","due_date":"2026-12-20"})
+    assert invoice.status_code==200,invoice.text
+
+    clean_upload=client.post("/api/documents/presign",headers=headers,json={"invoice_id":invoice.json()["id"],"filename":"clean.pdf","content_type":"application/pdf","size_bytes":len(payload)})
+    assert clean_upload.status_code==200,clean_upload.text
+    clean_id=clean_upload.json()["document_id"]
+    completed=client.post(f"/api/documents/{clean_id}/complete",headers=headers)
+    assert completed.status_code==200 and completed.json()["scan_status"]=="quarantined"
+    assert client.get(f"/api/documents/{clean_id}/download").status_code==423
+    scanned=client.post(f"/api/documents/{clean_id}/scan",headers=headers)
+    assert scanned.status_code==200 and scanned.json()["scan_status"]=="clean"
+    downloaded=client.get(f"/api/documents/{clean_id}/download")
+    assert downloaded.status_code==200
+    assert downloaded.json()["url"]=="https://storage.example.test/document"
+
+    infected_upload=client.post("/api/documents/presign",headers=headers,json={"invoice_id":invoice.json()["id"],"filename":"infected.pdf","content_type":"application/pdf","size_bytes":len(payload)})
+    assert infected_upload.status_code==200,infected_upload.text
+    infected_id=infected_upload.json()["document_id"]
+    assert client.post(f"/api/documents/{infected_id}/complete",headers=headers).status_code==200
+    infected_scan=client.post(f"/api/documents/{infected_id}/scan",headers=headers)
+    assert infected_scan.status_code==200 and infected_scan.json()["scan_status"]=="infected"
+    assert client.get(f"/api/documents/{infected_id}/download").status_code==423
+
+
+def test_ai_portfolio_analysis_uses_only_anonymized_aggregates(monkeypatch):
+    import json, main
+    monkeypatch.setenv("NEON_AI_GATEWAY_TOKEN","test-gateway-token")
+    monkeypatch.setenv("NEON_AI_GATEWAY_BASE_URL","https://gateway.example.test")
+    monkeypatch.delenv("OPENAI_API_KEY",raising=False)
+    captured={}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self,*args):
+            return False
+        def read(self,limit):
+            return json.dumps({"choices":[{"message":{"content":"Prioritize overdue balances and assign clear owners."}}]}).encode()
+
+    def fake_urlopen(request,timeout):
+        captured["payload"]=json.loads(request.data.decode())
+        captured["authorization"]=request.headers.get("Authorization")
+        captured["url"]=request.full_url
+        return FakeResponse()
+
+    monkeypatch.setattr(main.urllib.request,"urlopen",fake_urlopen)
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":csrf}
+    reg=client.post("/api/register",headers=headers,json={"name":"AI Test Owner","email":"ai-success@example.test","password":"ai-success-long-password","workspace":"AI Test Co"})
+    assert reg.status_code==200,reg.text
+    invoice=client.post("/api/invoices",headers=headers,json={"invoice_number":"PRIVATE-INV-01","buyer_name":"Confidential Buyer","amount":"1500","due_date":"2026-12-01"})
+    assert invoice.status_code==200,invoice.text
+    response=client.post("/api/intelligence/analysis",headers=headers,json={})
+    assert response.status_code==200,response.text
+    assert "Prioritize overdue balances" in response.json()["analysis"]
+    assert captured["authorization"]=="Bearer test-gateway-token"
+    assert captured["url"]=="https://gateway.example.test/v1/chat/completions"
+    user_message=captured["payload"]["messages"][1]["content"]
+    assert "Confidential Buyer" not in user_message
+    assert "PRIVATE-INV-01" not in user_message
+    assert "outstanding_total" in user_message
+
+
+def test_team_invitation_email_failure_is_reported_and_link_invalidated(monkeypatch):
+    import main
+    monkeypatch.setattr(main,"email_delivery_configured",lambda:True)
+    def fail_email(*args,**kwargs):
+        raise RuntimeError("SMTP unavailable")
+    monkeypatch.setattr(main,"send_transactional_email",fail_email)
+    client=TestClient(app,base_url="https://testserver")
+    csrf=client.get("/api/csrf").json()["csrf"]
+    headers={"X-CSRF-Token":csrf}
+    reg=client.post("/api/register",headers=headers,json={"name":"SMTP Owner","email":"smtp-failure-owner@example.test","password":"smtp-failure-owner-long-password","workspace":"SMTP Failure Co"})
+    assert reg.status_code==200,reg.text
+    response=client.post("/api/team/invitations",headers=headers,json={"email":"smtp-failure-member@example.test","role":"member"})
+    assert response.status_code==503
+    with SessionLocal() as db:
+        invitation=db.query(main.TeamInvitation).filter(main.TeamInvitation.email=="smtp-failure-member@example.test").one()
+        assert main.utc_datetime(invitation.expires_at) <= main.datetime.now(main.timezone.utc)
