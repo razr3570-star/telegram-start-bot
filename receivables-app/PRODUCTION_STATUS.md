@@ -16,7 +16,7 @@ Scope: the Receivables Resolution Desk application only.
 ## Still blocked or not yet verified
 
 - SMTP delivery is not configured in the Render service environment: no `SMTP_HOST` or `SMTP_FROM_EMAIL` is present. Real verification, password-reset and invitation emails therefore cannot be delivered until the operator supplies valid SMTP provider settings and a verified sender.
-- ClamAV is not connected: `CLAMD_HOST` is absent. Documents correctly remain quarantined and downloads remain blocked. A secured private scanner endpoint must be deployed and configured before clean scans can occur.
+- ClamAV is not connected: `CLAMD_HOST` is absent. Documents correctly remain quarantined and downloads remain blocked. A secured private scanner endpoint must be deployed and configured before clean scans can occur. Its daemon limits (`StreamMaxLength`, `MaxFileSize` and `MaxScanSize`) must be set for the intended document size; the app scan timeout is configurable through `CLAMD_TIMEOUT_SECONDS` (30–3600 seconds, default 600).
 - The live AI portfolio endpoint has not yet been exercised with an authenticated owner account. The credential and environment configuration are in place; a real provider request and result review remain to be performed. The CI test exercises the request/response path with a mocked provider.
 - No real customer invoice PDF or real 5 GiB upload was available for an end-to-end storage/extraction test. The code path and automated boundary tests are not a substitute for a real transfer.
 - Neon rejected automatic snapshot scheduling for this project (`backup schedule creation is not enabled for this project`). A new manual snapshot was also rejected because the snapshot limit was exceeded. Do not claim scheduled backups are active.

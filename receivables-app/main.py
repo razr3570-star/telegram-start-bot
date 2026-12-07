@@ -746,7 +746,7 @@ def scan_document(document_id:int,u:User=Depends(current_user),db:Session=Depend
     if not host: raise HTTPException(503,"ClamAV scanner is not connected. Document remains quarantined.")
     try:
         import clamd
-        client=clamd.ClamdNetworkSocket(host=host,port=int(os.environ.get("CLAMD_PORT","3310")),timeout=120)
+        client=clamd.ClamdNetworkSocket(host=host,port=int(os.environ.get("CLAMD_PORT","3310")),timeout=max(30,min(int(os.environ.get("CLAMD_TIMEOUT_SECONDS","600")),3600)))
         obj=storage_client().get_object(Bucket=STORAGE_BUCKET,Key=d.object_key)
         result=client.instream(obj["Body"])
         status=(result.get("stream") or ("ERROR","No scan result"))[0]
@@ -810,12 +810,13 @@ def create_team_invitation(p:dict,request:Request,u:User=Depends(current_user),d
     token=secrets.token_urlsafe(32)
     invite=TeamInvitation(workspace_id=u.workspace_id,email=email,role=role,token_hash=hashlib.sha256(token.encode()).hexdigest(),expires_at=datetime.now(timezone.utc)+timedelta(days=7),created_by=u.id)
     db.add(invite); log(db,u,None,"team_invitation_created",f"Invitation prepared for {email} ({role})"); db.commit()
-    invite_url=str(request.base_url).rstrip("/")+"/?invite="+token
+    invite_base=os.environ.get("PUBLIC_APP_URL",str(request.base_url).rstrip("/")).rstrip("/")
+    invite_url=invite_base+"/?invite="+token
     delivery="manual_share"
     if email_delivery_configured():
         workspace=db.get(Workspace,u.workspace_id)
         try:
-            send_transactional_email(email,f"Invitation to join {workspace.name if workspace else 'an Receivables Resolution Desk workspace'}",f"You have been invited to join {workspace.name if workspace else 'an Receivables Resolution Desk workspace'} as {role}. This secure invitation link expires in 7 days.\n\n{invite_url}\n\nIf you were not expecting this invitation, ignore this email.")
+            send_transactional_email(email,f"Invitation to join {workspace.name if workspace else 'a Receivables Resolution Desk workspace'}",f"You have been invited to join {workspace.name if workspace else 'a Receivables Resolution Desk workspace'} as {role}. This secure invitation link expires in 7 days.\n\n{invite_url}\n\nIf you were not expecting this invitation, ignore this email.")
             delivery="email"
         except Exception:
             invite.expires_at=datetime.now(timezone.utc)
@@ -852,7 +853,7 @@ def accept_team_invitation(p:dict,request:Request,db:Session=Depends(db_session)
     db.commit()
     workspace=db.get(Workspace,invite.workspace_id)
     if verify_email:
-        try: send_transactional_email(email,"Verify your Receivables Resolution Desk email address",f"You have joined {workspace.name if workspace else 'an Receivables Resolution Desk workspace'}. Verify your email within 24 hours to activate your account.\n\n{verification[1]}\n\nIf you did not expect this, contact the workspace owner.")
+        try: send_transactional_email(email,"Verify your Receivables Resolution Desk email address",f"You have joined {workspace.name if workspace else 'a Receivables Resolution Desk workspace'}. Verify your email within 24 hours to activate your account.\n\n{verification[1]}\n\nIf you did not expect this, contact the workspace owner.")
         except Exception:
             verification[0].used_at=datetime.now(timezone.utc); db.commit()
             raise HTTPException(503,"Your invitation was accepted, but the verification email could not be delivered. Fix SMTP and resend verification.")

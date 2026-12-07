@@ -56,7 +56,7 @@ This is an early-access application, **not an audited production finance platfor
 - `DATABASE_URL`: PostgreSQL connection string.
 - `SECRET_KEY`: long, random secret used to sign sessions.
 - `NEON_STORAGE_ENDPOINT`, `NEON_STORAGE_REGION`, `NEON_STORAGE_BUCKET`, `NEON_STORAGE_ACCESS_KEY`, `NEON_STORAGE_SECRET_KEY`: private S3-compatible object storage configuration.
-- `CLAMD_HOST` and optionally `CLAMD_PORT`: private ClamAV network service. Leave unset until a secured scanner is actually deployed.
+- `CLAMD_HOST` and optionally `CLAMD_PORT` and `CLAMD_TIMEOUT_SECONDS` (default 600): private ClamAV network service. Leave the host unset until a secured scanner is actually deployed. Configure the scanner daemon to accept the intended maximum file size (`StreamMaxLength`, `MaxFileSize` and `MaxScanSize`); the application timeout alone cannot override ClamAV daemon limits.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_USE_STARTTLS`, `SMTP_USE_SSL`, and `PUBLIC_APP_URL`: outbound transactional email for verification, password recovery and invitations.
 - `REQUIRE_EMAIL_VERIFICATION`: defaults to `true`; set to `false` only for controlled local tests, never as a workaround for missing production email.
 - `NEON_AI_GATEWAY_TOKEN` and `NEON_AI_GATEWAY_BASE_URL`, or `OPENAI_API_KEY` and optionally `OPENAI_BASE_URL`: optional AI provider credentials. Neon chat completions use the branch gateway host with `/v1` appended.
