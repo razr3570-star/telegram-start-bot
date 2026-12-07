@@ -261,7 +261,7 @@ def test_totp_mfa_is_required_and_valid_code_allows_sign_in():
     headers={"X-CSRF-Token":token}
     reg=client.post("/api/register",headers=headers,json={"name":"MFA Owner","email":"mfa-owner@example.test","password":"mfa-owner-long-password","workspace":"MFA Co"})
     assert reg.status_code==200,reg.text
-    secret=base64.b32encode(b"invosight-mfa-test-secret").decode("ascii").rstrip("=")
+    secret=base64.b32encode(b"receivables-resolution-mfa-test-secret").decode("ascii").rstrip("=")
     with SessionLocal() as db:
         user=db.query(User).filter(User.email=="mfa-owner@example.test").one()
         user.mfa_secret=secret

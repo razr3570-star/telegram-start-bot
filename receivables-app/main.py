@@ -311,7 +311,7 @@ def register(payload:dict,request:Request,db:Session=Depends(db_session)):
     db.commit()
     if verify_email:
         try:
-            send_transactional_email(email,"Verify your INVOSIGHT email address",f"Welcome to INVOSIGHT. Verify your email within 24 hours to activate your workspace.\n\n{verification[1]}\n\nIf you did not create this account, ignore this email.")
+            send_transactional_email(email,"Verify your Receivables Resolution Desk email address",f"Welcome to Receivables Resolution Desk. Verify your email within 24 hours to activate your workspace.\n\n{verification[1]}\n\nIf you did not create this account, ignore this email.")
         except Exception:
             verification[0].used_at=datetime.now(timezone.utc); db.commit()
             raise HTTPException(503,"Your workspace was created but verification email could not be delivered. Fix SMTP and request a new verification email.")
@@ -378,7 +378,7 @@ def email_verification_resend(p:dict,request:Request,db:Session=Depends(db_sessi
             old.used_at=now
         row,link=prepare_email_verification(user,request,db)
         db.commit()
-        try: send_transactional_email(email,"Verify your INVOSIGHT email address",f"Use this link within 24 hours to verify your email address.\n\n{link}\n\nIf you did not request this, ignore this email.")
+        try: send_transactional_email(email,"Verify your Receivables Resolution Desk email address",f"Use this link within 24 hours to verify your email address.\n\n{link}\n\nIf you did not request this, ignore this email.")
         except Exception:
             row.used_at=now; db.commit()
             raise HTTPException(503,"Verification email could not be delivered. Check the SMTP configuration.")
@@ -410,7 +410,7 @@ def password_reset_request(p:dict,request:Request,db:Session=Depends(db_session)
         base=os.environ.get("PUBLIC_APP_URL",str(request.base_url).rstrip("/")).rstrip("/")
         link=base+"/?reset="+raw_token
         try:
-            send_transactional_email(email,"Reset your INVOSIGHT password",f"Use this one-time link to reset your password. It expires in 30 minutes.\n\n{link}\n\nIf you did not request this, ignore this email.")
+            send_transactional_email(email,"Reset your Receivables Resolution Desk password",f"Use this one-time link to reset your password. It expires in 30 minutes.\n\n{link}\n\nIf you did not request this, ignore this email.")
         except Exception:
             db.query(PasswordResetToken).filter(PasswordResetToken.token_hash==token_hash).update({"used_at":now})
             db.commit()
@@ -457,8 +457,8 @@ def mfa_setup(p:dict,u:User=Depends(current_user),db:Session=Depends(db_session)
     secret=base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
     u.mfa_pending_secret=secret
     db.commit()
-    label=quote("INVOSIGHT:"+u.email,safe="")
-    issuer=quote("INVOSIGHT",safe="")
+    label=quote("Receivables Resolution Desk:"+u.email,safe="")
+    issuer=quote("Receivables Resolution Desk",safe="")
     uri=f"otpauth://totp/{label}?secret={secret}&issuer={issuer}&algorithm=SHA1&digits=6&period=30"
     return {"secret":secret,"otpauth_uri":uri,"message":"Add this key to an authenticator app, then confirm with its current six-digit code."}
 
@@ -815,10 +815,13 @@ def create_team_invitation(p:dict,request:Request,u:User=Depends(current_user),d
     if email_delivery_configured():
         workspace=db.get(Workspace,u.workspace_id)
         try:
-            send_transactional_email(email,f"Invitation to join {workspace.name if workspace else 'an INVOSIGHT workspace'}",f"You have been invited to join {workspace.name if workspace else 'an INVOSIGHT workspace'} as {role}. This secure invitation link expires in 7 days.\n\n{invite_url}\n\nIf you were not expecting this invitation, ignore this email.")
+            send_transactional_email(email,f"Invitation to join {workspace.name if workspace else 'an Receivables Resolution Desk workspace'}",f"You have been invited to join {workspace.name if workspace else 'an Receivables Resolution Desk workspace'} as {role}. This secure invitation link expires in 7 days.\n\n{invite_url}\n\nIf you were not expecting this invitation, ignore this email.")
             delivery="email"
         except Exception:
-            delivery="manual_share"
+            invite.expires_at=datetime.now(timezone.utc)
+            log(db,u,None,"team_invitation_email_failed",f"Invitation email delivery failed for {email}")
+            db.commit()
+            raise HTTPException(503,"Invitation email could not be delivered. Check SMTP settings and try again.")
     return {"ok":True,"email":email,"role":role,"invite_url":invite_url,"expires_at":invite.expires_at.isoformat(),"delivery":delivery}
 @app.get("/api/team/invitations/preview/{token}")
 def preview_team_invitation(token:str,db:Session=Depends(db_session)):
@@ -849,7 +852,7 @@ def accept_team_invitation(p:dict,request:Request,db:Session=Depends(db_session)
     db.commit()
     workspace=db.get(Workspace,invite.workspace_id)
     if verify_email:
-        try: send_transactional_email(email,"Verify your INVOSIGHT email address",f"You have joined {workspace.name if workspace else 'an INVOSIGHT workspace'}. Verify your email within 24 hours to activate your account.\n\n{verification[1]}\n\nIf you did not expect this, contact the workspace owner.")
+        try: send_transactional_email(email,"Verify your Receivables Resolution Desk email address",f"You have joined {workspace.name if workspace else 'an Receivables Resolution Desk workspace'}. Verify your email within 24 hours to activate your account.\n\n{verification[1]}\n\nIf you did not expect this, contact the workspace owner.")
         except Exception:
             verification[0].used_at=datetime.now(timezone.utc); db.commit()
             raise HTTPException(503,"Your invitation was accepted, but the verification email could not be delivered. Fix SMTP and resend verification.")
